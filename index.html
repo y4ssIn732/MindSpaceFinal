@@ -16,6 +16,20 @@
         <a id="logo" href="index.html" aria-label="Zur Startseite">Mind<span id="logo-image-text">Space</span></a>
         <span id="mindspace-edit-status" class="visually-hidden" aria-live="polite"></span>
         <div class="header-actions">
+            <div class="mindspace-edit-wrapper">
+                <button id="mindspace-edit-toggle" type="button" aria-label="MindSpaces bearbeiten" aria-expanded="false" aria-controls="mindspace-edit-menu">
+                    <span id="mindspace-edit-label" hidden>Done editing</span>
+                    <i id="mindspace-edit-icon" class="bi bi-pencil-square" aria-hidden="true"></i>
+                </button>
+                <div id="mindspace-edit-menu" hidden>
+                    <button type="button" data-edit-mode="favorite">Favorit <i class="bi bi-star-fill"></i></button>
+                    <button type="button" data-edit-mode="rename">Rename <i class="bi bi-pencil-fill"></i></button>
+                    <button type="button" data-edit-mode="delete">Delete <i class="bi bi-trash-fill" aria-hidden="true"></i></button>
+                </div>
+            </div>
+            <button id="theme-toggle" type="button" aria-label="Dark mode aktivieren" aria-pressed="false">
+                <i class="bi bi-sun" aria-hidden="true"></i>
+            </button>
             <div class="menu-wrapper">
                 <button id="menu-toggle" type="button" aria-label="Navigation öffnen" aria-expanded="false" aria-controls="main-nav">
                     <i class="bi bi-menu-button-wide" aria-hidden="true"></i>
@@ -28,20 +42,6 @@
                     </section>
                 </nav>
             </div>
-            <div class="mindspace-edit-wrapper">
-                <button id="mindspace-edit-toggle" type="button" aria-label="MindSpaces bearbeiten" aria-expanded="false" aria-controls="mindspace-edit-menu">
-                    <i class="bi bi-pencil-square" aria-hidden="true"></i>
-                </button>
-                <div id="mindspace-edit-menu" hidden>
-                    <button type="button" data-edit-mode="favorite">Favorit <i class="bi bi-star-fill"></i></button>
-                    <button type="button" data-edit-mode="rename">Rename <i class="bi bi-pencil" aria-hidden="true"></i></button>
-                    <button type="button" data-edit-mode="delete">Delete <i class="bi bi-trash-fill" aria-hidden="true"></i></button>
-                    <button id="end-mindspace-edit" type="button" hidden>Bearbeitung beenden</button>
-                </div>
-            </div>
-            <button id="theme-toggle" type="button" aria-label="Dark mode aktivieren" aria-pressed="false">
-                <i class="bi bi-sun" aria-hidden="true"></i>
-            </button>
         </div>
     </header>
     <main>

@@ -10,11 +10,14 @@ const recentMindspaceList = recentMindspaces.querySelector("ul");
 const recentMindspacesStorageKey = "recentMindspaces";
 const mindspacesStorageKey = "mindspaces";
 const mindspaceEditToggle = document.getElementById("mindspace-edit-toggle");
+const mindspaceEditLabel = document.getElementById("mindspace-edit-label");
+const mindspaceEditIcon = document.getElementById("mindspace-edit-icon");
 const mindspaceEditMenu = document.getElementById("mindspace-edit-menu");
 const mindspaceEditStatus = document.getElementById("mindspace-edit-status");
-const endMindspaceEdit = document.getElementById("end-mindspace-edit");
 const mindspaceEditWrapper = document.querySelector(".mindspace-edit-wrapper");
 let mindspaceEditMode = null;
+let renamingMindspaceId = null;
+let renamingLink = null;
 
 function getMindspaces() {
     const storedMindspaces = localStorage.getItem(mindspacesStorageKey);
@@ -44,7 +47,6 @@ function createMindspaceLink(mindspace) {
     link.href = documentUrl.toString();
     const name = document.createElement("span");
     name.textContent = mindspace.name;
-    link.append(name);
     link.dataset.mindspaceId = mindspace.id;
     link.setAttribute("aria-label", mindspace.favorite
         ? `${mindspace.name}, favorisiert`
@@ -56,6 +58,7 @@ function createMindspaceLink(mindspace) {
         favoriteIcon.setAttribute("aria-hidden", "true");
         link.append(favoriteIcon);
     }
+    link.append(name);
     return link;
 }
 
@@ -84,14 +87,30 @@ function positionMindspaceEditMenu() {
 }
 
 function setMindspaceEditMode(mode) {
+    if (renamingMindspaceId) cancelInlineRename();
+    if (!mode && mindspaceName !== null) {
+        const titleInput = main.querySelector(".document-title-input");
+        if (titleInput) {
+            const openedMindspace = getOpenedMindspace();
+            if (openedMindspace) {
+                const title = document.createElement("h1");
+                title.className = "document-title";
+                updateOpenedMindspaceTitle(title, openedMindspace);
+                titleInput.replaceWith(title);
+            }
+        }
+    }
     mindspaceEditMode = mode;
+    mindspaceEditLabel.hidden = !mode;
+    mindspaceEditIcon.className = mode ? "bi bi-x-lg" : "bi bi-pencil-square";
+    mindspaceEditToggle.classList.toggle("is-editing", Boolean(mode));
+    mindspaceEditToggle.setAttribute("aria-label", mode ? "Bearbeitung beenden" : "MindSpaces bearbeiten");
     const modeNames = {
         favorite: "Favourisieren",
         rename: "Umbenennen",
         delete: "Löschen"
     };
     mindspaceEditStatus.textContent = mode ? `${modeNames[mode]}: MindSpace auswählen.` : "";
-    endMindspaceEdit.hidden = !mode;
     main.classList.toggle("mindspace-editing", Boolean(mode));
     closeMindspaceEditMenu();
 }
@@ -134,7 +153,12 @@ function rememberOpenedMindspace(name) {
 function showMindspaceDocument(name) {
     const title = document.createElement("h1");
     title.className = "document-title";
-    title.textContent = name;
+    const mindspace = getMindspaces().find((item) => item.name === name);
+    if (mindspace) {
+        updateOpenedMindspaceTitle(title, mindspace);
+    } else {
+        title.textContent = name;
+    }
 
     const editor = document.createElement("textarea");
     editor.className = "document-editor";
@@ -142,8 +166,20 @@ function showMindspaceDocument(name) {
 
     main.classList.add("document-view");
     main.replaceChildren(title, editor);
-    mindspaceEditWrapper.hidden = true;
     document.title = `${name} - MindSpace`;
+}
+
+function updateOpenedMindspaceTitle(title, mindspace) {
+    const name = document.createElement("span");
+    name.textContent = mindspace.name;
+    title.replaceChildren(name);
+
+    if (mindspace.favorite) {
+        const favoriteIcon = document.createElement("i");
+        favoriteIcon.className = "bi bi-star-fill mindspace-favorite-icon";
+        favoriteIcon.setAttribute("aria-hidden", "true");
+        title.prepend(favoriteIcon);
+    }
 }
 
 const mindspaceName = new URLSearchParams(window.location.search).get("mindspace");
@@ -155,6 +191,11 @@ renderRecentMindspaces();
 if (mindspaceName === null) renderMindspaces();
 
 mindspaceEditToggle.addEventListener("click", () => {
+    if (mindspaceEditMode) {
+        setMindspaceEditMode(null);
+        return;
+    }
+
     const isOpen = mindspaceEditToggle.getAttribute("aria-expanded") === "true";
     if (isOpen) {
         closeMindspaceEditMenu();
@@ -176,10 +217,136 @@ mindspaceEditMenu.addEventListener("click", (event) => {
     const modeButton = event.target.closest("[data-edit-mode]");
     if (modeButton) {
         setMindspaceEditMode(modeButton.dataset.editMode);
+        if (mindspaceName !== null) handleOpenedMindspaceEdit(modeButton.dataset.editMode);
     }
 });
 
-endMindspaceEdit.addEventListener("click", () => setMindspaceEditMode(null));
+function cancelInlineRename() {
+    renamingMindspaceId = null;
+    renamingLink = null;
+    renderMindspaces();
+}
+
+function startInlineRename(link, mindspace) {
+    if (renamingLink) cancelInlineRename();
+
+    renamingMindspaceId = mindspace.id;
+    renamingLink = link;
+    link.classList.add("is-renaming");
+    link.setAttribute("aria-label", "MindSpace umbenennen");
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "mindspace-rename-input";
+    input.placeholder = "Rename MindSpace";
+    input.setAttribute("aria-label", "MindSpace umbenennen");
+    link.replaceChildren(input);
+
+    input.addEventListener("input", () => {
+        input.style.width = `${Math.max(input.placeholder.length, input.value.length) + 1}ch`;
+    });
+    input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            const mindspaces = getMindspaces();
+            const selectedMindspace = mindspaces.find((item) => item.id === renamingMindspaceId);
+            const newName = input.value.trim();
+            if (selectedMindspace && newName) selectedMindspace.name = newName;
+            if (selectedMindspace) saveMindspaces(mindspaces);
+
+            renamingMindspaceId = null;
+            renamingLink = null;
+            renderMindspaces();
+            setMindspaceEditMode(null);
+        } else if (event.key === "Escape") {
+            event.preventDefault();
+            cancelInlineRename();
+        }
+    });
+
+    input.focus();
+}
+
+function getOpenedMindspace() {
+    return getMindspaces().find((mindspace) => mindspace.name === mindspaceName);
+}
+
+function replaceMindspaceNameInRecentNames(oldName, newName) {
+    const names = getRecentMindspaceNames().map((name) => name === oldName ? newName : name);
+    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names.slice(0, 3)));
+}
+
+function handleOpenedMindspaceEdit(mode) {
+    const mindspaces = getMindspaces();
+    const mindspace = mindspaces.find((item) => item.name === mindspaceName);
+    if (!mindspace) return;
+
+    if (mode === "favorite") {
+        mindspace.favorite = !mindspace.favorite;
+        saveMindspaces(mindspaces);
+        const title = main.querySelector(".document-title");
+        if (title) updateOpenedMindspaceTitle(title, mindspace);
+        setMindspaceEditMode(null);
+    } else if (mode === "delete") {
+        if (!window.confirm(`MindSpace "${mindspace.name}" wirklich löschen?`)) {
+            setMindspaceEditMode(null);
+            return;
+        }
+        mindspaces.splice(mindspaces.indexOf(mindspace), 1);
+        saveMindspaces(mindspaces);
+        window.location.href = "index.html";
+    } else if (mode === "rename") {
+        startOpenedMindspaceRename(mindspace);
+    }
+}
+
+function startOpenedMindspaceRename(mindspace) {
+    const title = main.querySelector(".document-title");
+    if (!title) return;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "document-title document-title-input";
+    input.placeholder = "Rename MindSpace";
+    input.setAttribute("aria-label", "MindSpace umbenennen");
+    title.replaceWith(input);
+    input.focus();
+
+    input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            const newName = input.value.trim();
+            if (newName) {
+                const oldName = mindspaceName;
+                const mindspaces = getMindspaces();
+                const selectedMindspace = mindspaces.find((item) => item.id === mindspace.id);
+                if (selectedMindspace) {
+                    selectedMindspace.name = newName;
+                    saveMindspaces(mindspaces);
+                    replaceMindspaceNameInRecentNames(oldName, newName);
+                    const documentUrl = new URL(window.location.href);
+                    documentUrl.searchParams.set("mindspace", newName);
+                    window.history.replaceState({}, "", documentUrl);
+                    setMindspaceEditMode(null);
+                    window.location.reload();
+                }
+            } else {
+                setMindspaceEditMode(null);
+                const restoredTitle = document.createElement("h1");
+                restoredTitle.className = "document-title";
+                restoredTitle.textContent = mindspace.name;
+                input.replaceWith(restoredTitle);
+            }
+        } else if (event.key === "Escape") {
+            event.preventDefault();
+            setMindspaceEditMode(null);
+            const restoredTitle = document.createElement("h1");
+            restoredTitle.className = "document-title";
+            restoredTitle.textContent = mindspace.name;
+            input.replaceWith(restoredTitle);
+        }
+    });
+}
 
 main.addEventListener("click", (event) => {
     if (!mindspaceEditMode) return;
@@ -194,9 +361,8 @@ main.addEventListener("click", (event) => {
     if (mindspaceEditMode === "favorite") {
         selectedMindspace.favorite = !selectedMindspace.favorite;
     } else if (mindspaceEditMode === "rename") {
-        const newName = window.prompt("Neuer Name für den MindSpace:", selectedMindspace.name);
-        if (newName === null || !newName.trim()) return;
-        selectedMindspace.name = newName.trim();
+        startInlineRename(link, selectedMindspace);
+        return;
     } else if (mindspaceEditMode === "delete") {
         if (!window.confirm(`MindSpace "${selectedMindspace.name}" wirklich löschen?`)) return;
         mindspaces.splice(mindspaces.indexOf(selectedMindspace), 1);
@@ -230,6 +396,8 @@ function resetMindspaceInput() {
     addButton.hidden = false;
     addControl.classList.remove("expanded");
     addControl.style.removeProperty("--mindspace-width");
+    nameInput.placeholder = "New MindSpace";
+    nameInput.setAttribute("aria-label", "Name");
 }
 
 nameInput.addEventListener("input", updateMindspaceInputWidth);
@@ -237,17 +405,24 @@ nameInput.addEventListener("input", updateMindspaceInputWidth);
 nameInput.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
         const name = nameInput.value.trim();
-        if (!name) return;
+        const isRenaming = Boolean(renamingMindspaceId);
+        if (!name && !isRenaming) return;
 
         const mindspaces = getMindspaces();
-        mindspaces.push({
-            id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            name,
-            favorite: false
-        });
+        if (isRenaming) {
+            const selectedMindspace = mindspaces.find((mindspace) => mindspace.id === renamingMindspaceId);
+            if (selectedMindspace && name) selectedMindspace.name = name;
+        } else {
+            mindspaces.push({
+                id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                name,
+                favorite: false
+            });
+        }
         saveMindspaces(mindspaces);
         renderMindspaces();
         resetMindspaceInput();
+        if (isRenaming) setMindspaceEditMode(null);
     } else if (event.key === "Escape") {
         event.stopPropagation();
         resetMindspaceInput();
@@ -288,6 +463,20 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && mindspaceEditMode) {
+        const target = event.target;
+        const isInteractiveTarget = target instanceof HTMLInputElement ||
+            target instanceof HTMLTextAreaElement ||
+            target instanceof HTMLButtonElement ||
+            target instanceof HTMLSelectElement ||
+            (target instanceof HTMLElement && target.isContentEditable);
+        if (!isInteractiveTarget) {
+            event.preventDefault();
+            setMindspaceEditMode(null);
+            return;
+        }
+    }
+
     if (event.key === "Escape") {
         menuToggle.setAttribute("aria-expanded", "false");
         menuToggle.setAttribute("aria-label", "Navigation öffnen");

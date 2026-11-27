@@ -81,7 +81,7 @@ main{
     width: 100%;
     min-width: 0;
     padding: 0 12px;
-    outline-offset: 3px;
+    outline: 0;
 }
 
 .add-control.expanded{
@@ -92,6 +92,7 @@ main{
 .mindspace{
     box-sizing: border-box;
     display: flex;
+    gap: 8px;
     flex: 0 1 auto;
     align-items: center;
     min-height: 52px;
@@ -119,7 +120,22 @@ main.document-view{
 
 .document-title{
     margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     font-size: 1.5rem;
+}
+
+.document-title-input{
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    font-family: "Courier Prime", monospace;
+    font-weight: 700;
 }
 
 .document-editor{
@@ -153,16 +169,33 @@ main.document-view{
 }
 
 #mindspace-edit-toggle{
-    width: 2.5rem;
+    min-width: 2.5rem;
     height: 2.5rem;
-    display: inline-grid;
-    place-items: center;
-    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 8px;
     border: 0;
     background: transparent;
     color: inherit;
-    font-size: 1.25rem;
+    font-family: inherit;
+    font-size: 1.4rem;
     cursor: pointer;
+}
+
+#mindspace-edit-label{
+    font-size: inherit;
+    white-space: nowrap;
+}
+
+#mindspace-edit-toggle.is-editing{
+    color: #c62828;
+    font-weight: 700;
+}
+
+body.dark-mode #mindspace-edit-toggle.is-editing{
+    color: #ff6b6b;
 }
 
 #mindspace-edit-menu{
@@ -211,9 +244,31 @@ main.document-view{
     border-width: 3px;
 }
 
+.mindspace.is-renaming{
+    padding-right: 10px;
+}
+
+.mindspace-rename-input{
+    box-sizing: border-box;
+    min-width: 0;
+    width: 16ch;
+    max-width: calc(100vw - 64px);
+    height: 48px;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+}
+
 .mindspace-favorite-icon{
-    color: #ffd21f;
+    color: #111;
     font-size: 0.95em;
+}
+
+body.dark-mode .mindspace-favorite-icon{
+    color: white;
 }
 
 .visually-hidden{
