@@ -1,0 +1,64 @@
+html, 
+body{
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    overflow-x: hidden;
+    box-sizing: border-box;
+}
+
+body{
+    background-color: white;
+    color: #111;
+    padding: 16px;
+}
+
+header{
+    display: flex;
+    align-items: center;
+    gap: 12px;
+}
+
+#logo{
+    margin: 0;
+    font-family: "Racing Sans One", sans-serif;
+    font-size: clamp(2rem, 5vw, 3.5rem);
+    line-height: 1;
+    letter-spacing: 0.02em;
+}
+
+#logo-image-text{
+    display: inline-block;
+    background: url("R.jpg") center / cover no-repeat;
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+}
+
+#theme-toggle{
+    width: 2.5rem;
+    height: 2.5rem;
+    display: inline-grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 1.4rem;
+    cursor: pointer;
+}
+
+body.dark-mode{
+    background-color: #111;
+    color: white;
+}
+
+body.dark-mode #logo-image-text{
+    --logo-image-x : 55%;
+    --logo-image-y: 0;
+    --logo-image-zoom: 140%;
+    background-image: url("L.jpg");
+    background-position: var(--logo-image-x) var(--logo-image-y);
+    background-size: var(--logo-image-zoom) auto;
+}
