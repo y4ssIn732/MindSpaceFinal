@@ -9,14 +9,46 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Racing+Sans+One&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Racing+Sans+One&display=swap" rel="stylesheet">
 </head>
 <body>
     <header>
-        <button id="theme-toggle" type="button" aria-label="Dark mode aktivieren" aria-pressed="false">
-            <i class="bi bi-sun" aria-hidden="true"></i>
-        </button>
-        <p id="logo">Mind<span id="logo-image-text">Space</span></p>
+        <a id="logo" href="index.html" aria-label="Zur Startseite">Mind<span id="logo-image-text">Space</span></a>
+        <span id="mindspace-edit-status" class="visually-hidden" aria-live="polite"></span>
+        <div class="header-actions">
+            <div class="menu-wrapper">
+                <button id="menu-toggle" type="button" aria-label="Navigation öffnen" aria-expanded="false" aria-controls="main-nav">
+                    <i class="bi bi-menu-button-wide" aria-hidden="true"></i>
+                </button>
+                <nav id="main-nav" aria-label="Hauptnavigation" hidden>
+                    <a href="index.html">Home.</a>
+                    <section id="recent-mindspaces" aria-label="Recently Opened" hidden>
+                        <h2>Recently Opened</h2>
+                        <ul></ul>
+                    </section>
+                </nav>
+            </div>
+            <div class="mindspace-edit-wrapper">
+                <button id="mindspace-edit-toggle" type="button" aria-label="MindSpaces bearbeiten" aria-expanded="false" aria-controls="mindspace-edit-menu">
+                    <i class="bi bi-pencil-square" aria-hidden="true"></i>
+                </button>
+                <div id="mindspace-edit-menu" hidden>
+                    <button type="button" data-edit-mode="favorite">Favorit <i class="bi bi-star-fill"></i></button>
+                    <button type="button" data-edit-mode="rename">Rename <i class="bi bi-pencil" aria-hidden="true"></i></button>
+                    <button type="button" data-edit-mode="delete">Delete <i class="bi bi-trash-fill" aria-hidden="true"></i></button>
+                    <button id="end-mindspace-edit" type="button" hidden>Bearbeitung beenden</button>
+                </div>
+            </div>
+            <button id="theme-toggle" type="button" aria-label="Dark mode aktivieren" aria-pressed="false">
+                <i class="bi bi-sun" aria-hidden="true"></i>
+            </button>
+        </div>
     </header>
+    <main>
+        <div class="add-control">
+            <button id="add-button" type="button" aria-label="Namen eingeben">+</button>
+            <input id="name-input" type="text" aria-label="Name" placeholder="New MindSpace" hidden>
+        </div>
+    </main>
 </body>
 </html>
