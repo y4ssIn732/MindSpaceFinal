@@ -7,6 +7,10 @@ const nameInput = document.getElementById("name-input");
 const main = document.querySelector("main");
 const recentMindspaces = document.getElementById("recent-mindspaces");
 const recentMindspaceList = recentMindspaces.querySelector("ul");
+const deleteConfirmation = document.getElementById("delete-confirmation");
+const privatePasswordDialog = document.getElementById("private-password-dialog");
+const privatePasswordForm = document.getElementById("private-password-form");
+const privatePasswordInputs = Array.from(privatePasswordForm.querySelectorAll(".private-password-input"));
 const recentMindspacesStorageKey = "recentMindspaces";
 const mindspacesStorageKey = "mindspaces";
 const mindspaceEditToggle = document.getElementById("mindspace-edit-toggle");
@@ -26,11 +30,17 @@ function getMindspaces() {
     const mindspaces = JSON.parse(storedMindspaces);
     if (!Array.isArray(mindspaces) || mindspaces.some((mindspace) =>
         !mindspace || typeof mindspace.id !== "string" ||
-        typeof mindspace.name !== "string" || typeof mindspace.favorite !== "boolean"
+        typeof mindspace.name !== "string" || typeof mindspace.favorite !== "boolean" ||
+        (mindspace.private !== undefined && typeof mindspace.private !== "boolean") ||
+        (mindspace.privatePassword !== undefined &&
+            (typeof mindspace.privatePassword !== "string" || !/^\d{4}$/.test(mindspace.privatePassword)))
     )) {
         throw new Error("Stored MindSpaces must be an array of valid MindSpaces.");
     }
 
+    mindspaces.forEach((mindspace) => {
+        if (mindspace.private === undefined) mindspace.private = false;
+    });
     return mindspaces;
 }
 
@@ -48,8 +58,11 @@ function createMindspaceLink(mindspace) {
     const name = document.createElement("span");
     name.textContent = mindspace.name;
     link.dataset.mindspaceId = mindspace.id;
-    link.setAttribute("aria-label", mindspace.favorite
-        ? `${mindspace.name}, favorisiert`
+    const labels = [];
+    if (mindspace.favorite) labels.push("favorisiert");
+    if (mindspace.private) labels.push("privat");
+    link.setAttribute("aria-label", labels.length
+        ? `${mindspace.name}, ${labels.join(", ")}`
         : mindspace.name);
     if (mindspace.favorite) {
         link.classList.add("favorite");
@@ -59,6 +72,12 @@ function createMindspaceLink(mindspace) {
         link.append(favoriteIcon);
     }
     link.append(name);
+    if (mindspace.private) {
+        const privateIcon = document.createElement("i");
+        privateIcon.className = "fas fa-eye-slash mindspace-private-icon";
+        privateIcon.setAttribute("aria-hidden", "true");
+        link.append(privateIcon);
+    }
     return link;
 }
 
@@ -107,6 +126,7 @@ function setMindspaceEditMode(mode) {
     mindspaceEditToggle.setAttribute("aria-label", mode ? "Bearbeitung beenden" : "MindSpaces bearbeiten");
     const modeNames = {
         favorite: "Favourisieren",
+        private: "Privat schalten",
         rename: "Umbenennen",
         delete: "Löschen"
     };
@@ -128,7 +148,12 @@ function getRecentMindspaceNames() {
 }
 
 function renderRecentMindspaces() {
-    const names = getRecentMindspaceNames();
+    const existingNames = new Set(getMindspaces().map((mindspace) => mindspace.name));
+    const storedNames = getRecentMindspaceNames();
+    const names = storedNames.filter((name) => existingNames.has(name));
+    if (names.length !== storedNames.length) {
+        localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names));
+    }
     recentMindspaceList.replaceChildren();
     recentMindspaces.hidden = names.length === 0;
 
@@ -150,6 +175,231 @@ function rememberOpenedMindspace(name) {
     localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names.slice(0, 3)));
 }
 
+function removeMindspaceNameFromRecentNames(name) {
+    const names = getRecentMindspaceNames().filter((recentName) => recentName !== name);
+    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names));
+}
+
+function getDocumentEditorLine(editor) {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount || !selection.isCollapsed ||
+        !editor.contains(selection.anchorNode)) return null;
+
+    let element = selection.anchorNode.nodeType === Node.ELEMENT_NODE
+        ? selection.anchorNode
+        : selection.anchorNode.parentElement;
+    if (!element || element.closest("li")) return null;
+
+    const line = element.closest("p, div");
+    return line && line !== editor && editor.contains(line) ? line : null;
+}
+
+function getDocumentEditorListItem(editor) {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount || !selection.isCollapsed ||
+        !editor.contains(selection.anchorNode)) return null;
+
+    const element = selection.anchorNode.nodeType === Node.ELEMENT_NODE
+        ? selection.anchorNode
+        : selection.anchorNode.parentElement;
+    const item = element && element.closest("li");
+    return item && editor.contains(item) ? item : null;
+}
+
+function placeDocumentEditorCaret(item) {
+    const range = document.createRange();
+    range.selectNodeContents(item);
+    range.collapse(false);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+}
+
+function replaceDocumentEditorNodeWithEmptyLine(node) {
+    const line = document.createElement("div");
+    line.append(document.createElement("br"));
+    node.replaceWith(line);
+    placeDocumentEditorCaret(line);
+}
+
+function insertDocumentEditorIndent(editor, editorState) {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount || !editor.contains(selection.anchorNode)) return;
+
+    const range = selection.getRangeAt(0);
+    range.deleteContents();
+    const indentation = document.createTextNode("    ");
+    range.insertNode(indentation);
+
+    const caret = document.createRange();
+    caret.setStart(indentation, indentation.length);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+
+    editorState.tabIndentations.push(indentation);
+}
+
+function removeDocumentEditorIndent(editor, editorState) {
+    const indentation = editorState.tabIndentations[editorState.tabIndentations.length - 1];
+    const selection = window.getSelection();
+    const parent = indentation && indentation.parentNode;
+    if (!indentation || !selection || !editor.contains(indentation) ||
+        !parent || indentation.textContent !== "    ") return false;
+
+    const offset = Array.prototype.indexOf.call(parent.childNodes, indentation);
+    indentation.remove();
+    const caret = document.createRange();
+    caret.setStart(parent, offset);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+    editorState.tabIndentations.pop();
+    return true;
+}
+
+function convertDocumentEditorLineToList(line) {
+    const text = line.textContent;
+    if (/[\r\n]/.test(text)) return;
+
+    if (/^\s*(?:-|\d+\.)\s*$/.test(text)) return;
+
+    const bulletMatch = text.match(/^\s*-(?:\s+)?/);
+    const orderedMatch = text.match(/^\s*(\d+)\.\s*/);
+    const match = bulletMatch || orderedMatch;
+    if (!match) return null;
+
+    const list = document.createElement(bulletMatch ? "ul" : "ol");
+    if (orderedMatch) list.start = Number.parseInt(orderedMatch[1], 10);
+
+    const item = document.createElement("li");
+    const content = text.slice(match[0].length);
+    if (content) {
+        item.textContent = content;
+    } else {
+        return null;
+    }
+
+    list.append(item);
+    line.replaceWith(list);
+    placeDocumentEditorCaret(item);
+    return item;
+}
+
+function handleDocumentEditorKeydown(editor, event, editorState) {
+    if (event.key === "Tab" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        insertDocumentEditorIndent(editor, editorState);
+        return;
+    }
+
+    if (event.key === "Backspace") {
+        if (removeDocumentEditorIndent(editor, editorState)) {
+            event.preventDefault();
+            return;
+        }
+    }
+
+    if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    editorState.tabIndentations = [];
+
+    const listItem = getDocumentEditorListItem(editor);
+    if (listItem && !listItem.textContent.trim()) {
+        const list = listItem.parentElement;
+        const items = list && Array.from(list.children);
+        if (items && items.every((item) => item.tagName === "LI" && !item.textContent.trim())) {
+            event.preventDefault();
+            replaceDocumentEditorNodeWithEmptyLine(list);
+            return;
+        }
+    }
+
+    const line = getDocumentEditorLine(editor);
+    if (!line || !/^\s*(?:-|\d+\.)\s*$/.test(line.textContent)) return;
+
+    event.preventDefault();
+    replaceDocumentEditorNodeWithEmptyLine(line);
+}
+
+function handleDocumentEditorInput(editor) {
+    const line = getDocumentEditorLine(editor);
+    if (line) convertDocumentEditorLineToList(line);
+}
+
+function confirmMindspaceDeletion() {
+    return new Promise((resolve) => {
+        deleteConfirmation.addEventListener("close", () => {
+            resolve(deleteConfirmation.returnValue === "yes");
+        }, { once: true });
+        deleteConfirmation.returnValue = "no";
+        deleteConfirmation.showModal();
+    });
+}
+
+function requestPrivatePassword() {
+    return new Promise((resolve) => {
+        privatePasswordInputs.forEach((input) => {
+            input.value = "";
+            input.classList.remove("is-invalid");
+        });
+        privatePasswordDialog.returnValue = "cancel";
+
+        privatePasswordDialog.addEventListener("close", () => {
+            const password = privatePasswordInputs.map((input) => input.value).join("");
+            resolve(privatePasswordDialog.returnValue === "confirm" ? password : null);
+            privatePasswordForm.reset();
+            privatePasswordInputs.forEach((input) => input.classList.remove("is-invalid"));
+        }, { once: true });
+
+        privatePasswordDialog.showModal();
+        privatePasswordInputs[0].focus();
+    });
+}
+
+async function setMindspacePrivate(mindspace) {
+    if (mindspace.private) {
+        mindspace.private = false;
+        delete mindspace.privatePassword;
+        return true;
+    }
+
+    const password = await requestPrivatePassword();
+    if (password === null) return false;
+
+    mindspace.private = true;
+    mindspace.privatePassword = password;
+    return true;
+}
+
+privatePasswordForm.addEventListener("submit", (event) => {
+    const submitter = event.submitter;
+    if (submitter && submitter.value === "cancel") return;
+
+    const password = privatePasswordInputs.map((input) => input.value).join("");
+    if (/^\d{4}$/.test(password)) return;
+
+    event.preventDefault();
+    privatePasswordInputs.forEach((input) => {
+        input.classList.add("is-invalid");
+        window.setTimeout(() => input.classList.remove("is-invalid"), 650);
+    });
+});
+
+privatePasswordInputs.forEach((input, index) => {
+    input.addEventListener("input", () => {
+        input.value = input.value.replace(/\D/g, "").slice(0, 1);
+        input.classList.remove("is-invalid");
+        if (input.value && privatePasswordInputs[index + 1]) {
+            privatePasswordInputs[index + 1].focus();
+        }
+    });
+    input.addEventListener("keydown", (event) => {
+        if (event.key === "Backspace" && !input.value && privatePasswordInputs[index - 1]) {
+            privatePasswordInputs[index - 1].focus();
+        }
+    });
+});
+
 function showMindspaceDocument(name) {
     const title = document.createElement("h1");
     title.className = "document-title";
@@ -160,9 +410,21 @@ function showMindspaceDocument(name) {
         title.textContent = name;
     }
 
-    const editor = document.createElement("textarea");
+    const editor = document.createElement("div");
     editor.className = "document-editor";
+    editor.contentEditable = "true";
+    editor.setAttribute("role", "textbox");
+    editor.setAttribute("aria-multiline", "true");
     editor.setAttribute("aria-label", `Textdokument für ${name}`);
+    const editorState = { tabIndentations: [] };
+    const initialLine = document.createElement("div");
+    initialLine.append(document.createElement("br"));
+    editor.append(initialLine);
+    editor.addEventListener("input", () => {
+        editorState.tabIndentations = [];
+        handleDocumentEditorInput(editor);
+    });
+    editor.addEventListener("keydown", (event) => handleDocumentEditorKeydown(editor, event, editorState));
 
     main.classList.add("document-view");
     main.replaceChildren(title, editor);
@@ -179,6 +441,12 @@ function updateOpenedMindspaceTitle(title, mindspace) {
         favoriteIcon.className = "bi bi-star-fill mindspace-favorite-icon";
         favoriteIcon.setAttribute("aria-hidden", "true");
         title.prepend(favoriteIcon);
+    }
+    if (mindspace.private) {
+        const privateIcon = document.createElement("i");
+        privateIcon.className = "fas fa-eye-slash mindspace-private-icon";
+        privateIcon.setAttribute("aria-hidden", "true");
+        title.append(privateIcon);
     }
 }
 
@@ -276,7 +544,7 @@ function replaceMindspaceNameInRecentNames(oldName, newName) {
     localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names.slice(0, 3)));
 }
 
-function handleOpenedMindspaceEdit(mode) {
+async function handleOpenedMindspaceEdit(mode) {
     const mindspaces = getMindspaces();
     const mindspace = mindspaces.find((item) => item.name === mindspaceName);
     if (!mindspace) return;
@@ -287,13 +555,23 @@ function handleOpenedMindspaceEdit(mode) {
         const title = main.querySelector(".document-title");
         if (title) updateOpenedMindspaceTitle(title, mindspace);
         setMindspaceEditMode(null);
+    } else if (mode === "private") {
+        if (!(await setMindspacePrivate(mindspace))) {
+            setMindspaceEditMode(null);
+            return;
+        }
+        saveMindspaces(mindspaces);
+        const title = main.querySelector(".document-title");
+        if (title) updateOpenedMindspaceTitle(title, mindspace);
+        setMindspaceEditMode(null);
     } else if (mode === "delete") {
-        if (!window.confirm(`MindSpace "${mindspace.name}" wirklich löschen?`)) {
+        if (!(await confirmMindspaceDeletion())) {
             setMindspaceEditMode(null);
             return;
         }
         mindspaces.splice(mindspaces.indexOf(mindspace), 1);
         saveMindspaces(mindspaces);
+        removeMindspaceNameFromRecentNames(mindspace.name);
         window.location.href = "index.html";
     } else if (mode === "rename") {
         startOpenedMindspaceRename(mindspace);
@@ -348,7 +626,7 @@ function startOpenedMindspaceRename(mindspace) {
     });
 }
 
-main.addEventListener("click", (event) => {
+main.addEventListener("click", async (event) => {
     if (!mindspaceEditMode) return;
     const link = event.target.closest(".mindspace");
     if (!link) return;
@@ -360,16 +638,20 @@ main.addEventListener("click", (event) => {
 
     if (mindspaceEditMode === "favorite") {
         selectedMindspace.favorite = !selectedMindspace.favorite;
+    } else if (mindspaceEditMode === "private") {
+        if (!(await setMindspacePrivate(selectedMindspace))) return;
     } else if (mindspaceEditMode === "rename") {
         startInlineRename(link, selectedMindspace);
         return;
     } else if (mindspaceEditMode === "delete") {
-        if (!window.confirm(`MindSpace "${selectedMindspace.name}" wirklich löschen?`)) return;
+        if (!(await confirmMindspaceDeletion())) return;
         mindspaces.splice(mindspaces.indexOf(selectedMindspace), 1);
+        removeMindspaceNameFromRecentNames(selectedMindspace.name);
     }
 
     saveMindspaces(mindspaces);
     renderMindspaces();
+    renderRecentMindspaces();
 });
 
 addButton.addEventListener("click", () => {
@@ -416,7 +698,8 @@ nameInput.addEventListener("keydown", (event) => {
             mindspaces.push({
                 id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
                 name,
-                favorite: false
+                favorite: false,
+                private: false
             });
         }
         saveMindspaces(mindspaces);
@@ -426,7 +709,6 @@ nameInput.addEventListener("keydown", (event) => {
     } else if (event.key === "Escape") {
         event.stopPropagation();
         resetMindspaceInput();
-        addButton.focus();
     }
 });
 
@@ -463,6 +745,16 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+        const editor = main.querySelector(".document-editor");
+        const isDocumentEditorTarget = event.target instanceof Node &&
+            editor && editor.contains(event.target);
+        if (!isDocumentEditorTarget) {
+            event.preventDefault();
+            return;
+        }
+    }
+
     if (event.key === "Enter" && mindspaceEditMode) {
         const target = event.target;
         const isInteractiveTarget = target instanceof HTMLInputElement ||
@@ -478,10 +770,14 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Escape") {
+        const wasNavOpen = !mainNav.hidden;
         menuToggle.setAttribute("aria-expanded", "false");
         menuToggle.setAttribute("aria-label", "Navigation öffnen");
         mainNav.hidden = true;
-        menuToggle.focus();
+        if (wasNavOpen) menuToggle.focus();
         closeMindspaceEditMenu();
+        if (mindspaceName === null && document.activeElement instanceof HTMLButtonElement) {
+            document.activeElement.blur();
+        }
     }
 });

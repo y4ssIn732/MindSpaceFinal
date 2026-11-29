@@ -6,6 +6,7 @@
     <title>MindSpace</title>
     <link rel="stylesheet" href="style.css">
     <script src="script.js" defer></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,7 +14,7 @@
 </head>
 <body>
     <header>
-        <a id="logo" href="index.html" aria-label="Zur Startseite">Mind<span id="logo-image-text">Space</span></a>
+        <a id="logo" href="index.html" aria-label="Zur Startseite">Mind<span id="logo-image-text">Space</span>.</a>
         <span id="mindspace-edit-status" class="visually-hidden" aria-live="polite"></span>
         <div class="header-actions">
             <div class="mindspace-edit-wrapper">
@@ -21,8 +22,9 @@
                     <span id="mindspace-edit-label" hidden>Done editing</span>
                     <i id="mindspace-edit-icon" class="bi bi-pencil-square" aria-hidden="true"></i>
                 </button>
-                <div id="mindspace-edit-menu" hidden>
-                    <button type="button" data-edit-mode="favorite">Favorit <i class="bi bi-star-fill"></i></button>
+                <div id="mindspace-edit-menu" class="popup-panel" hidden>
+                    <button type="button" data-edit-mode="favorite">Favorite <i class="bi bi-star-fill"></i></button>
+                    <button type="button" data-edit-mode="private">Private <i class="fas fa-eye-slash"></i></button>
                     <button type="button" data-edit-mode="rename">Rename <i class="bi bi-pencil-fill"></i></button>
                     <button type="button" data-edit-mode="delete">Delete <i class="bi bi-trash-fill" aria-hidden="true"></i></button>
                 </div>
@@ -34,7 +36,7 @@
                 <button id="menu-toggle" type="button" aria-label="Navigation öffnen" aria-expanded="false" aria-controls="main-nav">
                     <i class="bi bi-menu-button-wide" aria-hidden="true"></i>
                 </button>
-                <nav id="main-nav" aria-label="Hauptnavigation" hidden>
+                <nav id="main-nav" class="popup-panel" aria-label="Hauptnavigation" hidden>
                     <a href="index.html">Home.</a>
                     <section id="recent-mindspaces" aria-label="Recently Opened" hidden>
                         <h2>Recently Opened</h2>
@@ -44,6 +46,30 @@
             </div>
         </div>
     </header>
+    <dialog id="delete-confirmation" class="popup-panel popup-dialog" aria-labelledby="delete-confirmation-message">
+        <form method="dialog">
+            <p id="delete-confirmation-message">Are you sure you want to delete this MindSpace?</p>
+            <div class="delete-confirmation-actions">
+                <button type="submit" value="yes" autofocus>Yes</button>
+                <button type="submit" value="no">No</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="private-password-dialog" class="popup-panel popup-dialog" aria-labelledby="private-password-message">
+        <form id="private-password-form" method="dialog">
+            <p id="private-password-message">Please enter a password for this MindSpace.</p>
+            <div class="private-password-inputs" role="group" aria-label="Four-digit password">
+                <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 1" autofocus>
+                <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 2">
+                <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 3">
+                <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 4">
+            </div>
+            <div class="delete-confirmation-actions">
+                <button type="submit" value="confirm">Confirm</button>
+                <button type="submit" value="cancel">Cancel</button>
+            </div>
+        </form>
+    </dialog>
     <main>
         <div class="add-control">
             <button id="add-button" type="button" aria-label="Namen eingeben">+</button>
