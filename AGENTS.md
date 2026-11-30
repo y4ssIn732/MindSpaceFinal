@@ -7,3 +7,6 @@
 - Keep MindSpace data structured so it can later be stored per user in a database.
 - When changing storage-related code, prefer an approach that can be moved from local browser storage to Firebase Authentication and Firestore without coupling persistence to the UI.
 - Do not add Firebase integration until requested.
+- On the Home page, pressing Tab should not trigger any page behavior.
+- Do not add custom keyboard-navigation indicators that outline or highlight elements to show the current location; these visual cues can be omitted.
+- In the MindSpace PIN-entry popup, do not highlight the individual input field where the next digit will be entered.

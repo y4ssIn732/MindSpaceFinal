@@ -10,6 +10,7 @@ const recentMindspaceList = recentMindspaces.querySelector("ul");
 const deleteConfirmation = document.getElementById("delete-confirmation");
 const privatePasswordDialog = document.getElementById("private-password-dialog");
 const privatePasswordForm = document.getElementById("private-password-form");
+const privatePasswordConfirmButton = privatePasswordForm.querySelector('button[value="confirm"]');
 const privatePasswordInputs = Array.from(privatePasswordForm.querySelectorAll(".private-password-input"));
 const privatePasswordMessage = document.getElementById("private-password-message");
 const privatePasswordError = document.getElementById("private-password-error");
@@ -337,6 +338,9 @@ function confirmMindspaceDeletion() {
         }, { once: true });
         deleteConfirmation.returnValue = "no";
         deleteConfirmation.showModal();
+        if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+        }
     });
 }
 
@@ -349,6 +353,7 @@ function requestPrivatePassword(message, expectedPassword = null) {
         privatePasswordMessage.textContent = message;
         privatePasswordError.hidden = true;
         privatePasswordExpected = expectedPassword;
+        privatePasswordConfirmButton.hidden = expectedPassword !== null;
         privatePasswordDialog.returnValue = "cancel";
 
         privatePasswordDialog.addEventListener("close", () => {
@@ -405,6 +410,10 @@ privatePasswordForm.addEventListener("submit", (event) => {
 
     const password = privatePasswordInputs.map((input) => input.value).join("");
     if (/^\d{4}$/.test(password) && (privatePasswordExpected === null || password === privatePasswordExpected)) {
+        if (!submitter) {
+            event.preventDefault();
+            privatePasswordDialog.close("confirm");
+        }
         return;
     }
 
@@ -425,10 +434,15 @@ privatePasswordInputs.forEach((input, index) => {
         privatePasswordError.hidden = true;
         if (input.value && privatePasswordInputs[index + 1]) {
             privatePasswordInputs[index + 1].focus();
+        } else if (input.value && index === privatePasswordInputs.length - 1 && privatePasswordExpected !== null) {
+            privatePasswordForm.requestSubmit();
         }
     });
     input.addEventListener("keydown", (event) => {
-        if (event.key === "Backspace" && !input.value && privatePasswordInputs[index - 1]) {
+        if (event.key === "Enter") {
+            event.preventDefault();
+            privatePasswordForm.requestSubmit();
+        } else if (event.key === "Backspace" && !input.value && privatePasswordInputs[index - 1]) {
             privatePasswordInputs[index - 1].focus();
         }
     });
@@ -787,6 +801,7 @@ nameInput.addEventListener("keydown", (event) => {
     } else if (event.key === "Escape") {
         event.stopPropagation();
         resetMindspaceInput();
+        if (mindspaceEditMode) setMindspaceEditMode(null);
     }
 });
 
@@ -823,6 +838,11 @@ document.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && deleteConfirmation.open) {
+        event.preventDefault();
+        return;
+    }
+
     if (event.key === "Tab") {
         const editor = main.querySelector(".document-editor");
         const isDocumentEditorTarget = event.target instanceof Node &&
@@ -848,6 +868,7 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Escape") {
+        if (mindspaceEditMode) setMindspaceEditMode(null);
         const wasNavOpen = !mainNav.hidden;
         menuToggle.setAttribute("aria-expanded", "false");
         menuToggle.setAttribute("aria-label", "Navigation öffnen");

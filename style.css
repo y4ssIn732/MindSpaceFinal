@@ -167,8 +167,7 @@ body.dark-mode .private-password-error{
 }
 
 .private-password-input:focus-visible{
-    outline: 2px solid currentColor;
-    outline-offset: 3px;
+    outline: none;
 }
 
 .private-password-input.is-invalid{
@@ -197,14 +196,30 @@ body.dark-mode .private-password-error{
     cursor: pointer;
 }
 
+#delete-confirmation button[value="yes"] span{
+    color: #c62828;
+}
+
+body.dark-mode #delete-confirmation button[value="yes"] span{
+    color: #ff6b6b;
+}
+
 .delete-confirmation-actions button:hover,
-.delete-confirmation-actions button:focus-visible{
+#private-password-dialog .delete-confirmation-actions button:focus-visible{
+    background-color: rgba(128, 128, 128, 0.18);
+}
+
+#delete-confirmation .delete-confirmation-actions button:focus{
+    background-color: transparent;
+    outline: none;
+}
+
+#delete-confirmation .delete-confirmation-actions button:hover{
     background-color: rgba(128, 128, 128, 0.18);
 }
 
 .mindspace:focus-visible{
-    outline: 2px solid currentColor;
-    outline-offset: 3px;
+    outline: none;
 }
 
 main.document-view{
