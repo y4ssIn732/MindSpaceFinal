@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>MindSpace</title>
     <link rel="stylesheet" href="style.css">
     <script src="script.js" defer></script>
@@ -63,7 +63,7 @@
                 <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 1" autofocus>
                 <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 2">
                 <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 3">
-                <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 4">
+                <input class="private-password-input" type="password" inputmode="numeric" maxlength="1" aria-label="Digit 4" enterkeyhint="done">
             </div>
             <div class="delete-confirmation-actions">
                 <button type="submit" value="confirm">Confirm</button>
@@ -74,7 +74,7 @@
     <main>
         <div class="add-control">
             <button id="add-button" type="button" aria-label="Namen eingeben">+</button>
-            <input id="name-input" type="text" aria-label="Name" placeholder="New MindSpace" hidden>
+            <input id="name-input" type="text" aria-label="Name" placeholder="New MindSpace" enterkeyhint="done" hidden>
         </div>
     </main>
 </body>

@@ -1,6 +1,7 @@
 # MindSpace project direction
 
 - Keep building and testing the website as a frontend prototype first; a later refactor is acceptable.
+- Make the website usable across phones, tablets, laptops, and desktops, including different screen sizes and orientations; support touch, mouse, and keyboard input without assuming hover, a large viewport, or a physical keyboard.
 - Finish the website's design and core features before integrating a backend.
 - Plan for Firebase later: users should be able to create accounts and access their MindSpaces from any device.
 - Plan for MindSpace collaboration: users should be able to add and invite members to a MindSpace.

@@ -1,7 +1,18 @@
+:root{
+    --mindspace-viewport-height: 100vh;
+}
+
+@supports (height: 100dvh){
+    :root{
+        --mindspace-viewport-height: 100dvh;
+    }
+}
+
 html, 
 body{
     width: 100%;
     min-width: 0;
+    min-height: var(--mindspace-viewport-height);
     margin: 0;
     overflow-x: hidden;
     box-sizing: border-box;
@@ -10,9 +21,14 @@ body{
 body{
     background-color: white;
     color: #111;
-    padding: 16px;
+    padding:
+        max(16px, env(safe-area-inset-top, 0px))
+        max(16px, env(safe-area-inset-right, 0px))
+        max(16px, env(safe-area-inset-bottom, 0px))
+        max(16px, env(safe-area-inset-left, 0px));
     font-family: "Courier Prime", monospace;
     font-weight: 700;
+    -webkit-text-size-adjust: 100%;
 }
 
 header{
@@ -82,6 +98,7 @@ main{
     min-width: 0;
     padding: 0 12px;
     outline: 0;
+    font-size: 16px;
 }
 
 .add-control.expanded{
@@ -125,6 +142,9 @@ main{
 .popup-dialog{
     box-sizing: border-box;
     width: min(440px, calc(100vw - 32px));
+    max-height: calc(var(--mindspace-viewport-height) - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 24px;
 }
 
@@ -140,7 +160,7 @@ main{
 .private-password-inputs{
     display: flex;
     justify-content: center;
-    gap: 12px;
+    gap: clamp(6px, 2.5vw, 12px);
     margin-bottom: 24px;
 }
 
@@ -155,7 +175,7 @@ body.dark-mode .private-password-error{
 
 .private-password-input{
     box-sizing: border-box;
-    width: 48px;
+    width: clamp(40px, 15vw, 48px);
     height: 56px;
     padding: 0;
     border: 2px solid currentColor;
@@ -187,6 +207,7 @@ body.dark-mode .private-password-error{
 
 .delete-confirmation-actions button{
     min-width: 76px;
+    min-height: 44px;
     padding: 8px 14px;
     border: 2px solid currentColor;
     border-radius: 8px;
@@ -232,9 +253,58 @@ main.document-view{
 .document-title{
     margin: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     font-size: 1.5rem;
+    overflow-wrap: anywhere;
+}
+
+.mindspace-private-toggle{
+    display: inline-flex;
+    flex: 0 0 44px;
+    min-width: 44px;
+    min-height: 44px;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.document-editor.encrypted-preview{
+    user-select: text;
+}
+
+.character-animation{
+    --character-highlight-color: rgb(66, 75, 172);
+    overflow-wrap: anywhere;
+}
+
+body.dark-mode .character-animation{
+    --character-highlight-color: rgb(247, 172, 74);
+}
+
+.mindspace-transition-character{
+    white-space: pre-wrap;
+}
+
+.mindspace-transition-run{
+    white-space: pre-wrap;
+}
+
+.mindspace-transition-character.character-changed{
+    display: inline-block;
+    animation: mindspace-character-change 180ms ease-out;
+}
+
+@keyframes mindspace-character-change{
+    0%{ color: var(--character-highlight-color); opacity: 0.15; transform: translateY(3px); }
+    60%{ color: var(--character-highlight-color); opacity: 1; transform: translateY(0); }
+    100%{ color: inherit; opacity: 1; transform: translateY(0); }
 }
 
 .document-title-input{
@@ -252,7 +322,7 @@ main.document-view{
 .document-editor{
     box-sizing: border-box;
     width: 100%;
-    min-height: calc(100vh - 150px);
+    min-height: max(240px, calc(var(--mindspace-viewport-height) - 150px));
     padding: 16px;
     border: 2px solid currentColor;
     border-radius: 8px;
@@ -296,8 +366,8 @@ main.document-view{
 }
 
 #mindspace-edit-toggle{
-    min-width: 2.5rem;
-    height: 2.5rem;
+    min-width: 44px;
+    min-height: 44px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -309,6 +379,7 @@ main.document-view{
     font-family: inherit;
     font-size: 1.4rem;
     cursor: pointer;
+    transform: translateY(2px);
 }
 
 #mindspace-edit-label{
@@ -329,8 +400,9 @@ body.dark-mode #mindspace-edit-toggle.is-editing{
     position: fixed;
     top: 64px;
     right: 16px;
-    max-height: none;
-    overflow: visible;
+    max-height: calc(var(--mindspace-viewport-height) - 120px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     z-index: 1000;
     width: min(220px, calc(100vw - 32px));
     padding: 8px;
@@ -339,6 +411,7 @@ body.dark-mode #mindspace-edit-toggle.is-editing{
 #mindspace-edit-menu button{
     display: block;
     width: 100%;
+    min-height: 44px;
     padding: 10px 12px;
     border: 0;
     border-radius: 6px;
@@ -433,8 +506,8 @@ body.dark-mode .mindspace-private-icon{
 }
 
 #theme-toggle{
-    width: 2.5rem;
-    height: 2.5rem;
+    width: 44px;
+    height: 44px;
     display: inline-grid;
     place-items: center;
     padding: 0;
@@ -446,8 +519,8 @@ body.dark-mode .mindspace-private-icon{
 }
 
 #menu-toggle{
-    width: 2.5rem;
-    height: 2.5rem;
+    width: 44px;
+    height: 44px;
     display: inline-grid;
     place-items: center;
     padding: 0;
@@ -459,18 +532,21 @@ body.dark-mode .mindspace-private-icon{
 }
 
 #main-nav{
-    position: fixed;
-    top: 64px;
-    right: 16px;
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
     width: min(220px, calc(100vw - 32px));
-    max-height: calc(100vh - 80px);
+    max-height: calc(var(--mindspace-viewport-height) - 120px);
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding: 8px;
     z-index: 1000;
 }
 
 #main-nav a{
-    display: block;
+    display: flex;
+    min-height: 44px;
+    align-items: center;
     padding: 10px 12px;
     color: inherit;
     text-decoration: none;
@@ -519,4 +595,65 @@ body.dark-mode #logo-image-text{
     background-image: url("L.jpg");
     background-position: var(--logo-image-x) var(--logo-image-y);
     background-size: var(--logo-image-zoom) auto;
+}
+
+@media (max-width: 520px){
+    body{
+        padding:
+            max(12px, env(safe-area-inset-top, 0px))
+            max(12px, env(safe-area-inset-right, 0px))
+            max(12px, env(safe-area-inset-bottom, 0px))
+            max(12px, env(safe-area-inset-left, 0px));
+    }
+
+    header{
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    #logo{
+        font-size: clamp(1.65rem, 8vw, 2.25rem);
+    }
+
+    .header-actions{
+        gap: 4px;
+    }
+
+    #mindspace-edit-toggle{
+        gap: 4px;
+        padding: 0 4px;
+        font-size: 1.2rem;
+    }
+
+    main{
+        gap: 8px;
+        padding: 16px 0;
+    }
+
+    main.document-view{
+        gap: 12px;
+    }
+
+    .document-title{
+        font-size: clamp(1.2rem, 5vw, 1.5rem);
+    }
+
+    .document-editor{
+        padding: 12px;
+    }
+
+    .popup-dialog{
+        width: calc(100vw - 24px);
+        padding: clamp(16px, 4.5vw, 22px);
+    }
+}
+
+@media (max-width: 360px){
+    .delete-confirmation-actions{
+        flex-wrap: wrap;
+    }
+
+    .delete-confirmation-actions button{
+        flex: 1 1 auto;
+    }
 }

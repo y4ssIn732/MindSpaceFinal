@@ -16,7 +16,7 @@ const privatePasswordMessage = document.getElementById("private-password-message
 const privatePasswordError = document.getElementById("private-password-error");
 const recentMindspacesStorageKey = "recentMindspaces";
 const mindspacesStorageKey = "mindspaces";
-const mindspaceUnlockStorageKey = "mindspaceUnlock";
+const mindspaceIdleLockDelay = 60 * 1000;
 const mindspaceEditToggle = document.getElementById("mindspace-edit-toggle");
 const mindspaceEditLabel = document.getElementById("mindspace-edit-label");
 const mindspaceEditIcon = document.getElementById("mindspace-edit-icon");
@@ -26,7 +26,14 @@ const mindspaceEditWrapper = document.querySelector(".mindspace-edit-wrapper");
 let mindspaceEditMode = null;
 let renamingMindspaceId = null;
 let renamingLink = null;
-let privatePasswordExpected = null;
+let privatePasswordValidator = null;
+let mindspaceTransitionInProgress = false;
+let mindspaceIdleTimer = null;
+let idleMindspaceId = null;
+let lastMindspaceActivityAt = 0;
+const unlockedMindspaceKeys = new Map();
+const mindspaceDocumentStates = new Map();
+const documentEncoder = new TextEncoder();
 
 function getMindspaces() {
     const storedMindspaces = localStorage.getItem(mindspacesStorageKey);
@@ -38,7 +45,16 @@ function getMindspaces() {
         typeof mindspace.name !== "string" || typeof mindspace.favorite !== "boolean" ||
         (mindspace.private !== undefined && typeof mindspace.private !== "boolean") ||
         (mindspace.privatePassword !== undefined &&
-            (typeof mindspace.privatePassword !== "string" || !/^\d{4}$/.test(mindspace.privatePassword)))
+            (typeof mindspace.privatePassword !== "string" || !/^\d{4}$/.test(mindspace.privatePassword))) ||
+        (mindspace.content !== undefined && typeof mindspace.content !== "string") ||
+        (mindspace.privateContent !== undefined &&
+            (!mindspace.privateContent ||
+                ![1, 2].includes(mindspace.privateContent.version) ||
+                typeof mindspace.privateContent.salt !== "string" ||
+                typeof mindspace.privateContent.iv !== "string" ||
+                typeof mindspace.privateContent.ciphertext !== "string" ||
+                (mindspace.privateContent.version === 2 &&
+                    typeof mindspace.privateContent.preview !== "string")))
     )) {
         throw new Error("Stored MindSpaces must be an array of valid MindSpaces.");
     }
@@ -47,6 +63,131 @@ function getMindspaces() {
         if (mindspace.private === undefined) mindspace.private = false;
     });
     return mindspaces;
+}
+
+function bytesToBase64(bytes) {
+    let binary = "";
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+    }
+    return btoa(binary);
+}
+
+function base64ToBytes(value) {
+    const binary = atob(value);
+    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+async function deriveMindspaceKey(pin, salt) {
+    const material = await crypto.subtle.importKey(
+        "raw",
+        documentEncoder.encode(pin),
+        "PBKDF2",
+        false,
+        ["deriveKey"]
+    );
+    return crypto.subtle.deriveKey(
+        { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
+        material,
+        { name: "AES-GCM", length: 256 },
+        false,
+        ["encrypt", "decrypt"]
+    );
+}
+
+async function encryptMindspaceContent(content, key, salt) {
+    const safeContent = sanitizeMindspaceContent(content);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        key,
+        documentEncoder.encode(safeContent)
+    );
+    return {
+        version: 2,
+        salt: bytesToBase64(salt),
+        iv: bytesToBase64(iv),
+        ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
+        preview: await createMindspaceEncryptedPreview(safeContent, key)
+    };
+}
+
+async function encryptMindspaceText(text, key) {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv },
+        key,
+        documentEncoder.encode(text)
+    );
+    return `${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(ciphertext))}`;
+}
+
+async function createMindspaceEncryptedPreview(content, key) {
+    const container = document.createElement("div");
+    container.innerHTML = sanitizeMindspaceContent(content);
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node = walker.nextNode();
+    while (node) {
+        if (node.textContent.trim()) textNodes.push(node);
+        node = walker.nextNode();
+    }
+
+    const encryptedTexts = await Promise.all(
+        textNodes.map((textNode) => encryptMindspaceText(textNode.textContent, key))
+    );
+    textNodes.forEach((textNode, index) => {
+        textNode.textContent = encryptedTexts[index];
+    });
+    return container.innerHTML;
+}
+
+async function decryptMindspaceContent(mindspace, pin) {
+    const encryptedContent = mindspace.privateContent;
+    if (!encryptedContent) return null;
+
+    const salt = base64ToBytes(encryptedContent.salt);
+    const key = await deriveMindspaceKey(pin, salt);
+    try {
+        const plaintext = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: base64ToBytes(encryptedContent.iv) },
+            key,
+            base64ToBytes(encryptedContent.ciphertext)
+        );
+        return { key, content: new TextDecoder().decode(plaintext) };
+    } catch (error) {
+        if (error && error.name === "OperationError") return null;
+        throw error;
+    }
+}
+
+function sanitizeMindspaceContent(content) {
+    const parsed = new DOMParser().parseFromString(content, "text/html");
+    const container = document.createElement("div");
+    const allowedTags = new Set(["B", "BR", "DIV", "EM", "I", "LI", "OL", "P", "STRONG", "U", "UL"]);
+
+    function appendSafeNode(source, parent) {
+        if (source.nodeType === Node.TEXT_NODE) {
+            parent.append(document.createTextNode(source.textContent));
+            return;
+        }
+        if (source.nodeType !== Node.ELEMENT_NODE) return;
+
+        if (!allowedTags.has(source.tagName)) {
+            source.childNodes.forEach((child) => appendSafeNode(child, parent));
+            return;
+        }
+
+        const safeElement = document.createElement(source.tagName.toLowerCase());
+        if (source.tagName === "OL" && /^\d+$/.test(source.getAttribute("start") || "")) {
+            safeElement.start = Number(source.getAttribute("start"));
+        }
+        source.childNodes.forEach((child) => appendSafeNode(child, safeElement));
+        parent.append(safeElement);
+    }
+
+    parsed.body.childNodes.forEach((child) => appendSafeNode(child, container));
+    return container.innerHTML;
 }
 
 function saveMindspaces(mindspaces) {
@@ -106,8 +247,13 @@ function closeMindspaceEditMenu() {
 
 function positionMindspaceEditMenu() {
     const buttonBounds = mindspaceEditToggle.getBoundingClientRect();
+    const menuWidth = mindspaceEditMenu.getBoundingClientRect().width;
+    const viewportWidth = document.documentElement.clientWidth;
+    const rightMargin = 12;
+    const desiredRight = viewportWidth - buttonBounds.right;
+    const maximumRight = viewportWidth - menuWidth - rightMargin;
     mindspaceEditMenu.style.top = `${buttonBounds.bottom + 8}px`;
-    mindspaceEditMenu.style.right = `${window.innerWidth - buttonBounds.right}px`;
+    mindspaceEditMenu.style.right = `${Math.max(rightMargin, Math.min(desiredRight, maximumRight))}px`;
 }
 
 function setMindspaceEditMode(mode) {
@@ -344,24 +490,26 @@ function confirmMindspaceDeletion() {
     });
 }
 
-function requestPrivatePassword(message, expectedPassword = null) {
+function requestPrivatePassword(message, validator = null) {
     return new Promise((resolve) => {
         privatePasswordInputs.forEach((input) => {
             input.value = "";
             input.classList.remove("is-invalid");
         });
         privatePasswordMessage.textContent = message;
+        privatePasswordError.textContent = "Incorrect password. Please try again.";
         privatePasswordError.hidden = true;
-        privatePasswordExpected = expectedPassword;
-        privatePasswordConfirmButton.hidden = expectedPassword !== null;
+        privatePasswordValidator = validator;
+        privatePasswordConfirmButton.hidden = validator !== null;
         privatePasswordDialog.returnValue = "cancel";
 
         privatePasswordDialog.addEventListener("close", () => {
             const password = privatePasswordInputs.map((input) => input.value).join("");
             resolve(privatePasswordDialog.returnValue === "confirm" ? password : null);
             privatePasswordForm.reset();
-            privatePasswordExpected = null;
+            privatePasswordValidator = null;
             privatePasswordMessage.textContent = "Please enter a password for this MindSpace.";
+            privatePasswordError.textContent = "Incorrect password. Please try again.";
             privatePasswordError.hidden = true;
             privatePasswordInputs.forEach((input) => input.classList.remove("is-invalid"));
         }, { once: true });
@@ -371,60 +519,287 @@ function requestPrivatePassword(message, expectedPassword = null) {
     });
 }
 
+async function promptToUnlockMindspace(mindspace) {
+    let decryptedContent = null;
+    const password = await requestPrivatePassword(
+        "Please enter the password for this MindSpace.",
+        async (pin) => {
+            decryptedContent = await decryptMindspaceContent(mindspace, pin);
+            if (decryptedContent && mindspace.privateContent.version === 1) {
+                const salt = base64ToBytes(mindspace.privateContent.salt);
+                mindspace.privateContent = await encryptMindspaceContent(
+                    decryptedContent.content,
+                    decryptedContent.key,
+                    salt
+                );
+                const mindspaces = getMindspaces();
+                const storedMindspace = mindspaces.find((item) => item.id === mindspace.id);
+                if (storedMindspace) {
+                    storedMindspace.privateContent = mindspace.privateContent;
+                    saveMindspaces(mindspaces);
+                }
+            }
+            return decryptedContent !== null;
+        }
+    );
+    return password === null ? null : decryptedContent;
+}
+
+function getCurrentMindspaceContent(mindspace) {
+    const state = mindspaceDocumentStates.get(mindspace.id);
+    if (state) return sanitizeMindspaceContent(state.editor.innerHTML);
+    return mindspace.content || "";
+}
+
 async function setMindspacePrivate(mindspace, requirePassword = false) {
     if (mindspace.private) {
+        let content = null;
+        let unlocked = null;
         if (requirePassword) {
-            const password = await requestPrivatePassword(
-                "Please enter the password for this MindSpace.",
-                mindspace.privatePassword
-            );
-            if (password !== mindspace.privatePassword) return false;
+            unlocked = await promptToUnlockMindspace(mindspace);
+            if (!unlocked) return false;
+            content = unlocked.content;
+        } else {
+            content = getCurrentMindspaceContent(mindspace);
         }
 
         mindspace.private = false;
-        delete mindspace.privatePassword;
+        const documentState = mindspaceDocumentStates.get(mindspace.id);
+        mindspace.content = documentState ? getCurrentMindspaceContent(mindspace) : content || "";
+        delete mindspace.privateContent;
+        clearMindspaceIdleTimer();
+        unlockedMindspaceKeys.delete(mindspace.id);
         return true;
     }
 
-    const password = await requestPrivatePassword("Please enter a password for this MindSpace.");
-    if (password === null) return false;
+    const pin = await requestPrivatePassword("Please enter a password for this MindSpace.");
+    if (pin === null) return false;
 
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const key = await deriveMindspaceKey(pin, salt);
+    const content = getCurrentMindspaceContent(mindspace);
+    const privateContent = await encryptMindspaceContent(content, key, salt);
     mindspace.private = true;
-    mindspace.privatePassword = password;
+    mindspace.privateContent = privateContent;
+    delete mindspace.content;
+    if (mindspaceDocumentStates.has(mindspace.id)) {
+        unlockedMindspaceKeys.set(mindspace.id, key);
+    }
     return true;
+}
+
+async function migrateLegacyPrivateMindspaces() {
+    const mindspaces = getMindspaces();
+    let changed = false;
+
+    for (const mindspace of mindspaces) {
+        if (!mindspace.private) continue;
+        if (mindspace.privatePassword) {
+            if (!mindspace.privateContent) {
+                const salt = crypto.getRandomValues(new Uint8Array(16));
+                const key = await deriveMindspaceKey(mindspace.privatePassword, salt);
+                mindspace.privateContent = await encryptMindspaceContent(
+                    sanitizeMindspaceContent(mindspace.content || ""),
+                    key,
+                    salt
+                );
+            }
+            delete mindspace.privatePassword;
+            delete mindspace.content;
+            changed = true;
+        }
+
+        if (!mindspace.privateContent) {
+            throw new Error(`Private MindSpace "${mindspace.name}" has no encrypted content or legacy PIN.`);
+        }
+
+        if (mindspace.content !== undefined) {
+            throw new Error(`Private MindSpace "${mindspace.name}" still contains unencrypted content.`);
+        }
+    }
+
+    if (changed) saveMindspaces(mindspaces);
 }
 
 async function verifyMindspacePassword(mindspace) {
     if (!mindspace.private) return true;
 
-    const password = await requestPrivatePassword(
-        "Please enter the password for this MindSpace.",
-        mindspace.privatePassword
-    );
-    return password !== null && password === mindspace.privatePassword;
+    return (await promptToUnlockMindspace(mindspace)) !== null;
 }
 
-privatePasswordForm.addEventListener("submit", (event) => {
+async function persistMindspaceDocument(mindspaceId, state) {
+    const mindspaces = getMindspaces();
+    const mindspace = mindspaces.find((item) => item.id === mindspaceId);
+    if (!mindspace) return;
+
+    const content = sanitizeMindspaceContent(state.editor.innerHTML);
+    if (mindspace.private) {
+        const key = unlockedMindspaceKeys.get(mindspace.id);
+        if (!key || !mindspace.privateContent) {
+            throw new Error("The private MindSpace is locked and cannot be saved.");
+        }
+        mindspace.privateContent = await encryptMindspaceContent(
+            content,
+            key,
+            base64ToBytes(mindspace.privateContent.salt)
+        );
+        delete mindspace.content;
+    } else {
+        mindspace.content = content;
+    }
+
+    saveMindspaces(mindspaces);
+}
+
+function enqueueMindspaceDocumentSave(mindspaceId, state) {
+    state.saveQueue = state.saveQueue.then(() => {
+        state.saveError = null;
+        return persistMindspaceDocument(mindspaceId, state);
+    }).catch((error) => {
+        state.saveError = error;
+        console.error("Could not save the MindSpace document.", error);
+        mindspaceEditStatus.textContent = "Could not save MindSpace changes.";
+    });
+}
+
+function scheduleMindspaceDocumentSave(mindspaceId, state) {
+    window.clearTimeout(state.saveTimer);
+    state.saveTimer = window.setTimeout(() => {
+        state.saveTimer = null;
+        enqueueMindspaceDocumentSave(mindspaceId, state);
+    }, 250);
+}
+
+async function flushMindspaceDocumentSave(mindspaceId) {
+    const state = mindspaceDocumentStates.get(mindspaceId);
+    if (!state) return;
+
+    if (state.saveTimer !== null) {
+        window.clearTimeout(state.saveTimer);
+        state.saveTimer = null;
+        enqueueMindspaceDocumentSave(mindspaceId, state);
+    }
+    await state.saveQueue;
+    if (state.saveError) throw state.saveError;
+}
+
+function clearMindspaceIdleTimer() {
+    window.clearTimeout(mindspaceIdleTimer);
+    mindspaceIdleTimer = null;
+    idleMindspaceId = null;
+    lastMindspaceActivityAt = 0;
+}
+
+function scheduleMindspaceIdleLock() {
+    window.clearTimeout(mindspaceIdleTimer);
+    mindspaceIdleTimer = null;
+
+    if (!idleMindspaceId || !unlockedMindspaceKeys.has(idleMindspaceId) ||
+        mindspaceTransitionInProgress || !lastMindspaceActivityAt) return;
+
+    const mindspaceId = idleMindspaceId;
+    const elapsed = Date.now() - lastMindspaceActivityAt;
+    const remaining = Math.max(0, mindspaceIdleLockDelay - elapsed);
+    mindspaceIdleTimer = window.setTimeout(() => {
+        mindspaceIdleTimer = null;
+        if (Date.now() - lastMindspaceActivityAt < mindspaceIdleLockDelay) {
+            scheduleMindspaceIdleLock();
+        } else {
+            lockOpenedMindspace(mindspaceId);
+        }
+    }, remaining);
+}
+
+function startMindspaceIdleTimer(mindspaceId) {
+    idleMindspaceId = mindspaceId;
+    lastMindspaceActivityAt = Date.now();
+    scheduleMindspaceIdleLock();
+}
+
+function resetMindspaceIdleTimer() {
+    if (!idleMindspaceId || !unlockedMindspaceKeys.has(idleMindspaceId) ||
+        mindspaceTransitionInProgress) return;
+
+    lastMindspaceActivityAt = Date.now();
+    scheduleMindspaceIdleLock();
+}
+
+async function lockOpenedMindspace(mindspaceId) {
+    clearMindspaceIdleTimer();
+    const mindspace = getMindspaces().find((item) => item.id === mindspaceId);
+    if (!mindspace || !mindspace.private || !unlockedMindspaceKeys.has(mindspaceId)) return;
+
+    mindspaceTransitionInProgress = true;
+    let editorHidden = false;
+    try {
+        await flushMindspaceDocumentSave(mindspaceId);
+        const state = mindspaceDocumentStates.get(mindspaceId);
+        const latestMindspace = getMindspaces().find((item) => item.id === mindspaceId);
+        if (!state || !latestMindspace) return;
+
+        mindspaceEditWrapper.hidden = true;
+        setMindspaceEditMode(null);
+        editorHidden = true;
+        await animateMindspaceTextTransition(
+            latestMindspace,
+            state.editor.innerHTML,
+            latestMindspace.privateContent.preview,
+            "ltr"
+        );
+        unlockedMindspaceKeys.delete(mindspaceId);
+        mindspaceDocumentStates.delete(mindspaceId);
+        showLockedMindspaceDocument(latestMindspace);
+    } catch (error) {
+        console.error("Could not lock the MindSpace.", error);
+        mindspaceEditStatus.textContent = "Could not lock this MindSpace; it remains unlocked.";
+        const state = mindspaceDocumentStates.get(mindspaceId);
+        const latestMindspace = getMindspaces().find((item) => item.id === mindspaceId);
+        if (editorHidden && state && latestMindspace) {
+            mindspaceEditWrapper.hidden = false;
+            showMindspaceDocument(latestMindspace.name, state.editor.innerHTML);
+        }
+    } finally {
+        mindspaceTransitionInProgress = false;
+        if (unlockedMindspaceKeys.has(mindspaceId)) startMindspaceIdleTimer(mindspaceId);
+    }
+}
+
+privatePasswordForm.addEventListener("submit", async (event) => {
     const submitter = event.submitter;
     if (submitter && submitter.value === "cancel") return;
 
     const password = privatePasswordInputs.map((input) => input.value).join("");
-    if (/^\d{4}$/.test(password) && (privatePasswordExpected === null || password === privatePasswordExpected)) {
-        if (!submitter) {
-            event.preventDefault();
-            privatePasswordDialog.close("confirm");
-        }
+    event.preventDefault();
+    if (!/^\d{4}$/.test(password)) {
+        privatePasswordInputs.forEach((input) => {
+            input.classList.add("is-invalid");
+            window.setTimeout(() => input.classList.remove("is-invalid"), 650);
+        });
         return;
     }
 
-    event.preventDefault();
-    if (/^\d{4}$/.test(password)) privatePasswordError.hidden = false;
-    privatePasswordInputs.forEach((input) => {
-        input.classList.add("is-invalid");
-        window.setTimeout(() => input.classList.remove("is-invalid"), 650);
-        if (/^\d{4}$/.test(password)) input.value = "";
-    });
-    if (/^\d{4}$/.test(password)) privatePasswordInputs[0].focus();
+    if (privatePasswordValidator) {
+        try {
+            if (!(await privatePasswordValidator(password))) {
+                privatePasswordError.textContent = "Incorrect password. Please try again.";
+                privatePasswordError.hidden = false;
+                privatePasswordInputs.forEach((input) => {
+                    input.value = "";
+                    input.classList.add("is-invalid");
+                    window.setTimeout(() => input.classList.remove("is-invalid"), 650);
+                });
+                privatePasswordInputs[0].focus();
+                return;
+            }
+        } catch (error) {
+            console.error("Could not verify the MindSpace password.", error);
+            privatePasswordError.textContent = "Could not unlock this MindSpace. Please try again.";
+            privatePasswordError.hidden = false;
+            return;
+        }
+    }
+
+    privatePasswordDialog.close("confirm");
 });
 
 privatePasswordInputs.forEach((input, index) => {
@@ -434,7 +809,7 @@ privatePasswordInputs.forEach((input, index) => {
         privatePasswordError.hidden = true;
         if (input.value && privatePasswordInputs[index + 1]) {
             privatePasswordInputs[index + 1].focus();
-        } else if (input.value && index === privatePasswordInputs.length - 1 && privatePasswordExpected !== null) {
+        } else if (input.value && index === privatePasswordInputs.length - 1 && privatePasswordValidator) {
             privatePasswordForm.requestSubmit();
         }
     });
@@ -448,7 +823,7 @@ privatePasswordInputs.forEach((input, index) => {
     });
 });
 
-function showMindspaceDocument(name) {
+function showMindspaceDocument(name, content = "") {
     const title = document.createElement("h1");
     title.className = "document-title";
     const mindspace = getMindspaces().find((item) => item.name === name);
@@ -465,18 +840,148 @@ function showMindspaceDocument(name) {
     editor.setAttribute("aria-multiline", "true");
     editor.setAttribute("aria-label", `Textdokument für ${name}`);
     const editorState = { tabIndentations: [] };
-    const initialLine = document.createElement("div");
-    initialLine.append(document.createElement("br"));
-    editor.append(initialLine);
+    if (content) {
+        editor.innerHTML = sanitizeMindspaceContent(content);
+    } else {
+        const initialLine = document.createElement("div");
+        initialLine.append(document.createElement("br"));
+        editor.append(initialLine);
+    }
+    if (mindspace) {
+        mindspaceDocumentStates.set(mindspace.id, {
+            editor,
+            saveTimer: null,
+            saveQueue: Promise.resolve(),
+            saveError: null
+        });
+    }
     editor.addEventListener("input", () => {
         editorState.tabIndentations = [];
         handleDocumentEditorInput(editor);
+        if (mindspace) scheduleMindspaceDocumentSave(mindspace.id, mindspaceDocumentStates.get(mindspace.id));
     });
     editor.addEventListener("keydown", (event) => handleDocumentEditorKeydown(editor, event, editorState));
 
     main.classList.add("document-view");
     main.replaceChildren(title, editor);
     document.title = `${name} - MindSpace`;
+}
+
+function showLockedMindspaceDocument(mindspace) {
+    const title = document.createElement("h1");
+    title.className = "document-title";
+    updateOpenedMindspaceTitle(title, mindspace);
+
+    const encryptedText = document.createElement("div");
+    encryptedText.className = "document-editor encrypted-preview";
+    encryptedText.setAttribute("role", "note");
+    encryptedText.setAttribute("aria-label", "Encrypted MindSpace text");
+    if (mindspace.privateContent.version === 2) {
+        encryptedText.innerHTML = sanitizeMindspaceContent(mindspace.privateContent.preview);
+    } else {
+        encryptedText.textContent = mindspace.privateContent.ciphertext;
+    }
+
+    main.classList.add("document-view");
+    main.replaceChildren(title, encryptedText);
+    mindspaceEditWrapper.hidden = true;
+    document.title = `${mindspace.name} - MindSpace`;
+}
+
+function animateMindspaceTextTransition(mindspace, fromContent, toContent, direction) {
+    const title = document.createElement("h1");
+    title.className = "document-title";
+    updateOpenedMindspaceTitle(title, mindspace);
+
+    const animation = document.createElement("div");
+    animation.className = "document-editor character-animation";
+    animation.setAttribute("aria-label", "MindSpace text transition");
+    animation.innerHTML = sanitizeMindspaceContent(fromContent);
+
+    const targetContainer = document.createElement("div");
+    targetContainer.innerHTML = sanitizeMindspaceContent(toContent);
+    const sourceWalker = document.createTreeWalker(animation, NodeFilter.SHOW_TEXT);
+    const targetWalker = document.createTreeWalker(targetContainer, NodeFilter.SHOW_TEXT);
+    const sourceNodes = [];
+    const targetNodes = [];
+    let node = sourceWalker.nextNode();
+    while (node) {
+        sourceNodes.push(node);
+        node = sourceWalker.nextNode();
+    }
+    node = targetWalker.nextNode();
+    while (node) {
+        targetNodes.push(node);
+        node = targetWalker.nextNode();
+    }
+
+    const toggle = title.querySelector(".mindspace-private-toggle");
+    if (toggle) toggle.disabled = true;
+
+    const transitions = sourceNodes.map((sourceNode, nodeIndex) => {
+        const sourceCharacters = Array.from(sourceNode.textContent);
+        const targetCharacters = Array.from(targetNodes[nodeIndex] ? targetNodes[nodeIndex].textContent : "");
+        const run = document.createElement("span");
+        run.className = "mindspace-transition-run";
+        const characters = Array.from(
+            { length: Math.max(sourceCharacters.length, targetCharacters.length) },
+            (_, index) => {
+                const character = document.createElement("span");
+                character.className = "mindspace-transition-character";
+                character.textContent = sourceCharacters[index] || "";
+                run.append(character);
+                return character;
+            }
+        );
+        sourceNode.replaceWith(run);
+        return { characters, targetCharacters };
+    });
+
+    const operations = [];
+    const nodeIndexes = direction === "rtl"
+        ? Array.from({ length: transitions.length }, (_, index) => transitions.length - index - 1)
+        : Array.from({ length: transitions.length }, (_, index) => index);
+    nodeIndexes.forEach((nodeIndex) => {
+        const transition = transitions[nodeIndex];
+        const length = transition.characters.length;
+        for (let offset = 0; offset < length; offset++) {
+            const characterIndex = direction === "rtl" ? length - offset - 1 : offset;
+            operations.push({ transition, characterIndex });
+        }
+    });
+
+    main.classList.add("document-view");
+    main.replaceChildren(title, animation);
+    document.title = `${mindspace.name} - MindSpace`;
+
+    if (operations.length === 0) return Promise.resolve();
+
+    const duration = Math.min(1400, Math.max(200, operations.length * 12));
+
+    return new Promise((resolve) => {
+        const startedAt = performance.now();
+        let changedCount = 0;
+
+        function animateFrame(timestamp) {
+            const progress = Math.min(1, (timestamp - startedAt) / duration);
+            const targetCount = Math.ceil(progress * operations.length);
+            while (changedCount < targetCount) {
+                const operation = operations[changedCount];
+                const character = operation.transition.characters[operation.characterIndex];
+                character.textContent = operation.transition.targetCharacters[operation.characterIndex] || "";
+                character.classList.add("character-changed");
+                changedCount++;
+            }
+
+            if (changedCount === operations.length) {
+                resolve();
+            } else {
+                window.requestAnimationFrame(animateFrame);
+            }
+        }
+
+        window.requestAnimationFrame(animateFrame);
+    });
 }
 
 function updateOpenedMindspaceTitle(title, mindspace) {
@@ -491,43 +996,42 @@ function updateOpenedMindspaceTitle(title, mindspace) {
         title.prepend(favoriteIcon);
     }
     if (mindspace.private) {
+        const isUnlocked = unlockedMindspaceKeys.has(mindspace.id);
+        const privateToggle = document.createElement("button");
+        privateToggle.type = "button";
+        privateToggle.className = "mindspace-private-toggle";
+        privateToggle.dataset.mindspaceId = mindspace.id;
+        privateToggle.setAttribute("aria-label", isUnlocked ? "MindSpace sperren" : "MindSpace entsperren");
+        privateToggle.title = isUnlocked ? "MindSpace sperren" : "MindSpace entsperren";
         const privateIcon = document.createElement("i");
-        privateIcon.className = "fas fa-eye-slash mindspace-private-icon";
+        privateIcon.className = `fas ${isUnlocked ? "fa-eye" : "fa-eye-slash"} mindspace-private-icon`;
         privateIcon.setAttribute("aria-hidden", "true");
-        title.append(privateIcon);
+        privateToggle.append(privateIcon);
+        title.append(privateToggle);
     }
 }
 
-const mindspaceName = new URLSearchParams(window.location.search).get("mindspace");
-if (mindspaceName !== null) {
+let mindspaceName = new URLSearchParams(window.location.search).get("mindspace");
+
+async function initializeMindspaces() {
+    await migrateLegacyPrivateMindspaces();
+    renderRecentMindspaces();
+
+    if (mindspaceName === null) {
+        renderMindspaces();
+        return;
+    }
+
     const openedMindspace = getMindspaces().find((item) => item.name === mindspaceName);
-    const hasOneTimeUnlock = openedMindspace &&
-        sessionStorage.getItem(mindspaceUnlockStorageKey) === openedMindspace.id;
-    if (hasOneTimeUnlock) sessionStorage.removeItem(mindspaceUnlockStorageKey);
-
-    if (openedMindspace && openedMindspace.private && !hasOneTimeUnlock) {
-        main.replaceChildren();
-        mindspaceEditWrapper.hidden = true;
-        requestPrivatePassword(
-            "Please enter the password for this MindSpace.",
-            openedMindspace.privatePassword
-        ).then((password) => {
-            if (password !== openedMindspace.privatePassword) {
-                window.location.replace(new URL("index.html", window.location.href).toString());
-                return;
-            }
-
-            mindspaceEditWrapper.hidden = false;
-            rememberOpenedMindspace(mindspaceName);
-            showMindspaceDocument(mindspaceName);
-        });
-    } else {
+    if (openedMindspace && openedMindspace.private) {
         rememberOpenedMindspace(mindspaceName);
-        showMindspaceDocument(mindspaceName);
+        showLockedMindspaceDocument(openedMindspace);
+        return;
     }
+
+    rememberOpenedMindspace(mindspaceName);
+    showMindspaceDocument(mindspaceName, openedMindspace ? openedMindspace.content || "" : "");
 }
-renderRecentMindspaces();
-if (mindspaceName === null) renderMindspaces();
 
 mindspaceEditToggle.addEventListener("click", () => {
     if (mindspaceEditMode) {
@@ -539,8 +1043,8 @@ mindspaceEditToggle.addEventListener("click", () => {
     if (isOpen) {
         closeMindspaceEditMenu();
     } else {
-        positionMindspaceEditMenu();
         mindspaceEditMenu.hidden = false;
+        positionMindspaceEditMenu();
         mindspaceEditToggle.setAttribute("aria-expanded", "true");
     }
 });
@@ -579,6 +1083,7 @@ function startInlineRename(link, mindspace) {
     input.className = "mindspace-rename-input";
     input.placeholder = "Rename MindSpace";
     input.setAttribute("aria-label", "MindSpace umbenennen");
+    input.setAttribute("enterkeyhint", "done");
     link.replaceChildren(input);
 
     input.addEventListener("input", () => {
@@ -620,6 +1125,7 @@ async function handleOpenedMindspaceEdit(mode) {
     const mindspace = mindspaces.find((item) => item.name === mindspaceName);
     if (!mindspace) return;
 
+    await flushMindspaceDocumentSave(mindspace.id);
     if ((mode === "delete" || mode === "rename") && !(await verifyMindspacePassword(mindspace))) {
         setMindspaceEditMode(null);
         return;
@@ -632,7 +1138,7 @@ async function handleOpenedMindspaceEdit(mode) {
         if (title) updateOpenedMindspaceTitle(title, mindspace);
         setMindspaceEditMode(null);
     } else if (mode === "private") {
-        if (!(await setMindspacePrivate(mindspace))) {
+        if (!(await setMindspacePrivate(mindspace, true))) {
             setMindspaceEditMode(null);
             return;
         }
@@ -640,6 +1146,8 @@ async function handleOpenedMindspaceEdit(mode) {
         const title = main.querySelector(".document-title");
         if (title) updateOpenedMindspaceTitle(title, mindspace);
         setMindspaceEditMode(null);
+        if (mindspace.private) startMindspaceIdleTimer(mindspace.id);
+        else clearMindspaceIdleTimer();
     } else if (mode === "delete") {
         if (!(await confirmMindspaceDeletion())) {
             setMindspaceEditMode(null);
@@ -648,6 +1156,7 @@ async function handleOpenedMindspaceEdit(mode) {
         mindspaces.splice(mindspaces.indexOf(mindspace), 1);
         saveMindspaces(mindspaces);
         removeMindspaceNameFromRecentNames(mindspace.name);
+        clearMindspaceIdleTimer();
         window.location.href = "index.html";
     } else if (mode === "rename") {
         startOpenedMindspaceRename(mindspace);
@@ -663,6 +1172,7 @@ function startOpenedMindspaceRename(mindspace) {
     input.className = "document-title document-title-input";
     input.placeholder = "Rename MindSpace";
     input.setAttribute("aria-label", "MindSpace umbenennen");
+    input.setAttribute("enterkeyhint", "done");
     title.replaceWith(input);
     input.focus();
 
@@ -681,8 +1191,9 @@ function startOpenedMindspaceRename(mindspace) {
                     const documentUrl = new URL(window.location.href);
                     documentUrl.searchParams.set("mindspace", newName);
                     window.history.replaceState({}, "", documentUrl);
+                    mindspaceName = newName;
+                    document.title = `${newName} - MindSpace`;
                     setMindspaceEditMode(null);
-                    window.location.reload();
                 }
             } else {
                 setMindspaceEditMode(null);
@@ -703,6 +1214,39 @@ function startOpenedMindspaceRename(mindspace) {
 }
 
 main.addEventListener("click", async (event) => {
+    const privateToggle = event.target.closest(".mindspace-private-toggle");
+    if (privateToggle) {
+        event.preventDefault();
+        if (mindspaceTransitionInProgress) return;
+        const mindspace = getMindspaces().find((item) => item.id === privateToggle.dataset.mindspaceId);
+        if (!mindspace || !mindspace.private) return;
+
+        if (unlockedMindspaceKeys.has(mindspace.id)) {
+            await lockOpenedMindspace(mindspace.id);
+        } else {
+            const unlocked = await promptToUnlockMindspace(mindspace);
+            if (!unlocked) return;
+
+            mindspaceTransitionInProgress = true;
+            try {
+                showLockedMindspaceDocument(mindspace);
+                await animateMindspaceTextTransition(
+                    mindspace,
+                    mindspace.privateContent.preview,
+                    unlocked.content,
+                    "ltr"
+                );
+                unlockedMindspaceKeys.set(mindspace.id, unlocked.key);
+                mindspaceEditWrapper.hidden = false;
+                showMindspaceDocument(mindspace.name, unlocked.content);
+            } finally {
+                mindspaceTransitionInProgress = false;
+            }
+            startMindspaceIdleTimer(mindspace.id);
+        }
+        return;
+    }
+
     const link = event.target.closest(".mindspace");
     if (!link) return;
 
@@ -710,23 +1254,11 @@ main.addEventListener("click", async (event) => {
     const selectedMindspace = mindspaces.find((mindspace) => mindspace.id === link.dataset.mindspaceId);
     if (!selectedMindspace) return;
 
-    if (!mindspaceEditMode) {
-        if (!selectedMindspace.private) return;
-        event.preventDefault();
-        const password = await requestPrivatePassword(
-            "Please enter the password for this MindSpace.",
-            selectedMindspace.privatePassword
-        );
-        if (password === selectedMindspace.privatePassword) {
-            sessionStorage.setItem(mindspaceUnlockStorageKey, selectedMindspace.id);
-            window.location.href = link.href;
-        }
-        return;
-    }
-
+    if (!mindspaceEditMode) return;
     event.preventDefault();
     if ((mindspaceEditMode === "rename" || mindspaceEditMode === "delete") &&
         !(await verifyMindspacePassword(selectedMindspace))) return;
+    await flushMindspaceDocumentSave(selectedMindspace.id);
 
     if (mindspaceEditMode === "favorite") {
         selectedMindspace.favorite = !selectedMindspace.favorite;
@@ -879,4 +1411,24 @@ document.addEventListener("keydown", (event) => {
             document.activeElement.blur();
         }
     }
+});
+
+["pointerdown", "pointermove", "keydown", "click", "input", "change", "wheel", "touchstart", "touchmove", "focusin"]
+    .forEach((eventName) => {
+        document.addEventListener(eventName, resetMindspaceIdleTimer, { passive: true });
+    });
+
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) scheduleMindspaceIdleLock();
+});
+
+window.addEventListener("popstate", () => {
+    window.location.reload();
+});
+
+initializeMindspaces().catch((error) => {
+    console.error("Could not initialize MindSpaces.", error);
+    const message = document.createElement("p");
+    message.textContent = "MindSpaces could not be loaded. Check the saved data or browser support, then try again.";
+    main.replaceChildren(message);
 });
