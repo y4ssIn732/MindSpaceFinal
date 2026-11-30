@@ -144,6 +144,15 @@ main{
     margin-bottom: 24px;
 }
 
+.private-password-error{
+    margin-top: -12px !important;
+    color: #c62828;
+}
+
+body.dark-mode .private-password-error{
+    color: #ff6b6b;
+}
+
 .private-password-input{
     box-sizing: border-box;
     width: 48px;
