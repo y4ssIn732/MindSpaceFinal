@@ -23,6 +23,8 @@ const mindspaceEditIcon = document.getElementById("mindspace-edit-icon");
 const mindspaceEditMenu = document.getElementById("mindspace-edit-menu");
 const mindspaceEditStatus = document.getElementById("mindspace-edit-status");
 const mindspaceEditWrapper = document.querySelector(".mindspace-edit-wrapper");
+const headerActions = document.querySelector(".header-actions");
+const mindspaceEditNavSlot = document.getElementById("mindspace-edit-nav-slot");
 let mindspaceEditMode = null;
 let renamingMindspaceId = null;
 let renamingLink = null;
@@ -245,6 +247,24 @@ function closeMindspaceEditMenu() {
     mindspaceEditToggle.setAttribute("aria-expanded", "false");
 }
 
+function updateMindspaceEditPlacement() {
+    const shouldBeInNavigation = window.innerWidth < 500 && !mindspaceEditMode;
+    if (shouldBeInNavigation) {
+        mindspaceEditNavSlot.hidden = false;
+        if (mindspaceEditWrapper.parentElement !== mindspaceEditNavSlot) {
+            closeMindspaceEditMenu();
+            mindspaceEditNavSlot.append(mindspaceEditWrapper);
+        }
+        return;
+    }
+
+    mindspaceEditNavSlot.hidden = true;
+    if (mindspaceEditWrapper.parentElement !== headerActions) {
+        closeMindspaceEditMenu();
+        headerActions.insertBefore(mindspaceEditWrapper, themeToggle);
+    }
+}
+
 function positionMindspaceEditMenu() {
     const buttonBounds = mindspaceEditToggle.getBoundingClientRect();
     const menuWidth = mindspaceEditMenu.getBoundingClientRect().width;
@@ -284,6 +304,7 @@ function setMindspaceEditMode(mode) {
     mindspaceEditStatus.textContent = mode ? `${modeNames[mode]}: MindSpace auswählen.` : "";
     main.classList.toggle("mindspace-editing", Boolean(mode));
     closeMindspaceEditMenu();
+    updateMindspaceEditPlacement();
 }
 
 function getRecentMindspaceNames() {
@@ -1050,6 +1071,7 @@ mindspaceEditToggle.addEventListener("click", () => {
 });
 
 window.addEventListener("resize", () => {
+    updateMindspaceEditPlacement();
     if (!mindspaceEditMenu.hidden) positionMindspaceEditMenu();
 });
 window.addEventListener("scroll", () => {
@@ -1352,6 +1374,8 @@ themeToggle.addEventListener("click", () => {
 
 const menuToggle = document.getElementById("menu-toggle");
 const mainNav = document.getElementById("main-nav");
+
+updateMindspaceEditPlacement();
 
 menuToggle.addEventListener("click", () => {
     const isOpen = menuToggle.getAttribute("aria-expanded") === "true";

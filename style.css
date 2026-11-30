@@ -387,6 +387,11 @@ body.dark-mode .character-animation{
     white-space: nowrap;
 }
 
+#mindspace-edit-nav-label{
+    display: none;
+    white-space: nowrap;
+}
+
 #mindspace-edit-toggle.is-editing{
     color: #c62828;
     font-weight: 700;
@@ -646,6 +651,24 @@ body.dark-mode #logo-image-text{
         width: calc(100vw - 24px);
         padding: clamp(16px, 4.5vw, 22px);
     }
+}
+
+#main-nav #mindspace-edit-nav-slot:not([hidden]) .mindspace-edit-wrapper{
+    display: block;
+    width: 100%;
+}
+
+#main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-toggle{
+    width: 100%;
+    justify-content: flex-start;
+    padding: 10px 12px;
+    border-radius: 6px;
+    font-size: 1.15rem;
+    transform: none;
+}
+
+#main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-nav-label{
+    display: inline;
 }
 
 @media (max-width: 360px){
