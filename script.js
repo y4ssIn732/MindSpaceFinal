@@ -248,7 +248,7 @@ function closeMindspaceEditMenu() {
 }
 
 function updateMindspaceEditPlacement() {
-    const shouldBeInNavigation = window.innerWidth < 500 && !mindspaceEditMode;
+    const shouldBeInNavigation = window.innerWidth <= 500 && !mindspaceEditMode;
     if (shouldBeInNavigation) {
         mindspaceEditNavSlot.hidden = false;
         if (mindspaceEditWrapper.parentElement !== mindspaceEditNavSlot) {
@@ -291,6 +291,12 @@ function setMindspaceEditMode(mode) {
         }
     }
     mindspaceEditMode = mode;
+    headerActions.classList.toggle("is-editing", Boolean(mode));
+    if (mode) {
+        menuToggle.setAttribute("aria-expanded", "false");
+        menuToggle.setAttribute("aria-label", "Navigation öffnen");
+        mainNav.hidden = true;
+    }
     mindspaceEditLabel.hidden = !mode;
     mindspaceEditIcon.className = mode ? "bi bi-x-lg" : "bi bi-pencil-square";
     mindspaceEditToggle.classList.toggle("is-editing", Boolean(mode));
@@ -825,9 +831,14 @@ privatePasswordForm.addEventListener("submit", async (event) => {
 
 privatePasswordInputs.forEach((input, index) => {
     input.addEventListener("input", () => {
-        input.value = input.value.replace(/\D/g, "").slice(0, 1);
+        const enteredValue = input.value;
+        const containsNonDigit = /\D/.test(enteredValue);
+        input.value = enteredValue.replace(/\D/g, "").slice(0, 1);
         input.classList.remove("is-invalid");
-        privatePasswordError.hidden = true;
+        privatePasswordError.textContent = containsNonDigit
+            ? "Only numbers are allowed."
+            : "Incorrect password. Please try again.";
+        privatePasswordError.hidden = !containsNonDigit;
         if (input.value && privatePasswordInputs[index + 1]) {
             privatePasswordInputs[index + 1].focus();
         } else if (input.value && index === privatePasswordInputs.length - 1 && privatePasswordValidator) {
@@ -1296,6 +1307,9 @@ main.addEventListener("click", async (event) => {
     }
 
     saveMindspaces(mindspaces);
+    if (mindspaceEditMode === "favorite" || mindspaceEditMode === "private") {
+        setMindspaceEditMode(null);
+    }
     renderMindspaces();
     renderRecentMindspaces();
 });
@@ -1326,6 +1340,21 @@ function resetMindspaceInput() {
     addControl.style.removeProperty("--mindspace-width");
     nameInput.placeholder = "New MindSpace";
     nameInput.setAttribute("aria-label", "Name");
+}
+
+function dismissEscapeModes(restoreFocus = false) {
+    if (mindspaceEditMode) setMindspaceEditMode(null);
+    if (!nameInput.hidden) resetMindspaceInput();
+
+    const wasNavOpen = !mainNav.hidden;
+    menuToggle.setAttribute("aria-expanded", "false");
+    menuToggle.setAttribute("aria-label", "Navigation öffnen");
+    mainNav.hidden = true;
+    if (restoreFocus && wasNavOpen) menuToggle.focus();
+    closeMindspaceEditMenu();
+    if (restoreFocus && mindspaceName === null && document.activeElement instanceof HTMLButtonElement) {
+        document.activeElement.blur();
+    }
 }
 
 nameInput.addEventListener("input", updateMindspaceInputWidth);
@@ -1384,13 +1413,41 @@ menuToggle.addEventListener("click", () => {
     mainNav.hidden = isOpen;
 });
 
+deleteConfirmation.addEventListener("click", (event) => {
+    if (event.target !== deleteConfirmation) return;
+    deleteConfirmation.close("no");
+    dismissEscapeModes();
+});
+
+privatePasswordDialog.addEventListener("click", (event) => {
+    if (event.target !== privatePasswordDialog) return;
+    privatePasswordDialog.close("cancel");
+    dismissEscapeModes();
+});
+
 document.addEventListener("click", (event) => {
-    if (!event.target.closest(".menu-wrapper")) {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const eventPath = event.composedPath();
+    const occurredWithin = (selector) => eventPath.some((element) =>
+        element instanceof Element && element.matches(selector)
+    );
+
+    if (!occurredWithin(".menu-wrapper")) {
         menuToggle.setAttribute("aria-expanded", "false");
         menuToggle.setAttribute("aria-label", "Navigation öffnen");
         mainNav.hidden = true;
     }
-    if (!event.target.closest(".mindspace-edit-wrapper")) closeMindspaceEditMenu();
+    if (!occurredWithin(".mindspace-edit-wrapper")) closeMindspaceEditMenu();
+
+    if (mindspaceEditMode &&
+        !occurredWithin(".mindspace-edit-wrapper, .mindspace, .document-title-input, #delete-confirmation, #private-password-dialog")) {
+        dismissEscapeModes();
+    }
+    if (!nameInput.hidden && !occurredWithin(".add-control")) {
+        resetMindspaceInput();
+        if (mindspaceEditMode) setMindspaceEditMode(null);
+    }
 });
 
 document.addEventListener("keydown", (event) => {
@@ -1424,16 +1481,7 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Escape") {
-        if (mindspaceEditMode) setMindspaceEditMode(null);
-        const wasNavOpen = !mainNav.hidden;
-        menuToggle.setAttribute("aria-expanded", "false");
-        menuToggle.setAttribute("aria-label", "Navigation öffnen");
-        mainNav.hidden = true;
-        if (wasNavOpen) menuToggle.focus();
-        closeMindspaceEditMenu();
-        if (mindspaceName === null && document.activeElement instanceof HTMLButtonElement) {
-            document.activeElement.blur();
-        }
+        dismissEscapeModes(true);
     }
 });
 
