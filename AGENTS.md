@@ -12,3 +12,4 @@
 - Do not add custom keyboard-navigation indicators that outline or highlight elements to show the current location; these visual cues can be omitted.
 - In the MindSpace PIN-entry popup, do not highlight the individual input field where the next digit will be entered.
 - Keep typography consistent within related UI components: peer navigation actions such as Home and Edit should share a font size, while secondary labels and recently opened items should remain smaller. New text added to popups or other UI groups should follow the typography hierarchy of its surrounding component.
+- Keep spacing between related elements consistent across screen sizes; do not increase gaps or padding solely to enlarge touch targets.
