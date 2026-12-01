@@ -31,7 +31,9 @@ body{
     -webkit-text-size-adjust: 100%;
 }
 
-button{
+*,
+*::before,
+*::after{
     -webkit-tap-highlight-color: transparent;
 }
 
