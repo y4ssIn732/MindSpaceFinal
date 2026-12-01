@@ -231,7 +231,6 @@ body.dark-mode #delete-confirmation button[value="yes"] span{
     color: #ff6b6b;
 }
 
-.delete-confirmation-actions button:hover,
 #private-password-dialog .delete-confirmation-actions button:focus-visible{
     background-color: rgba(128, 128, 128, 0.18);
 }
@@ -241,8 +240,11 @@ body.dark-mode #delete-confirmation button[value="yes"] span{
     outline: none;
 }
 
-#delete-confirmation .delete-confirmation-actions button:hover{
-    background-color: rgba(128, 128, 128, 0.18);
+@media (hover: hover){
+    .delete-confirmation-actions button:hover,
+    #delete-confirmation .delete-confirmation-actions button:hover{
+        background-color: rgba(128, 128, 128, 0.18);
+    }
 }
 
 .mindspace:focus-visible{
@@ -438,9 +440,14 @@ body.dark-mode #mindspace-edit-toggle.is-editing{
     display: none;
 }
 
-#mindspace-edit-menu button:hover,
 #mindspace-edit-menu button:focus-visible{
     background-color: rgba(128, 128, 128, 0.18);
+}
+
+@media (hover: hover){
+    #mindspace-edit-menu button:hover{
+        background-color: rgba(128, 128, 128, 0.18);
+    }
 }
 
 .mindspace-editing .mindspace{
@@ -565,9 +572,14 @@ body.dark-mode .mindspace-private-icon{
     font-size: 1.15rem;
 }
 
-#main-nav a:hover,
 #main-nav a:focus-visible{
     background-color: rgba(128, 128, 128, 0.18);
+}
+
+@media (hover: hover){
+    #main-nav a:hover{
+        background-color: rgba(128, 128, 128, 0.18);
+    }
 }
 
 #recent-mindspaces h2{
