@@ -31,6 +31,10 @@ body{
     -webkit-text-size-adjust: 100%;
 }
 
+button{
+    -webkit-tap-highlight-color: transparent;
+}
+
 header{
     display: flex;
     align-items: center;
@@ -569,6 +573,10 @@ body.dark-mode .mindspace-private-icon{
     font-size: 0.9rem;
 }
 
+#recent-mindspaces a{
+    font-size: 1rem;
+}
+
 #recent-mindspaces ul{
     margin: 0;
     padding: 0;
@@ -686,6 +694,10 @@ body.dark-mode #logo-image-text{
 
 #main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-nav-label{
     display: inline;
+}
+
+#main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-icon{
+    display: none;
 }
 
 @media (max-width: 360px){
