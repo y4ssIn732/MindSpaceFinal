@@ -894,6 +894,7 @@ function showMindspaceDocument(name, content = "") {
     });
     editor.addEventListener("keydown", (event) => handleDocumentEditorKeydown(editor, event, editorState));
 
+    document.body.classList.add("document-open");
     main.classList.add("document-view");
     main.replaceChildren(title, editor);
     document.title = `${name} - MindSpace`;
@@ -914,6 +915,7 @@ function showLockedMindspaceDocument(mindspace) {
         encryptedText.textContent = mindspace.privateContent.ciphertext;
     }
 
+    document.body.classList.add("document-open");
     main.classList.add("document-view");
     main.replaceChildren(title, encryptedText);
     mindspaceEditWrapper.hidden = true;
@@ -982,6 +984,7 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
         }
     });
 
+    document.body.classList.add("document-open");
     main.classList.add("document-view");
     main.replaceChildren(title, animation);
     document.title = `${mindspace.name} - MindSpace`;
