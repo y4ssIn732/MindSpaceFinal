@@ -11,7 +11,8 @@ const deleteConfirmation = document.getElementById("delete-confirmation");
 const privatePasswordDialog = document.getElementById("private-password-dialog");
 const privatePasswordForm = document.getElementById("private-password-form");
 const privatePasswordConfirmButton = privatePasswordForm.querySelector('button[value="confirm"]');
-const privatePasswordInputs = Array.from(privatePasswordForm.querySelectorAll(".private-password-input"));
+const privatePasswordInput = privatePasswordForm.querySelector(".private-password-input");
+const privatePasswordSlots = Array.from(privatePasswordForm.querySelectorAll(".private-password-slot"));
 const privatePasswordMessage = document.getElementById("private-password-message");
 const privatePasswordError = document.getElementById("private-password-error");
 const recentMindspacesStorageKey = "recentMindspaces";
@@ -198,7 +199,8 @@ function saveMindspaces(mindspaces) {
 
 function createMindspaceLink(mindspace) {
     const documentUrl = new URL(window.location.href);
-    documentUrl.searchParams.set("mindspace", mindspace.name);
+    documentUrl.searchParams.set("mindspaceId", mindspace.id);
+    documentUrl.searchParams.delete("mindspace");
 
     const link = document.createElement("a");
     link.className = "mindspace";
@@ -278,7 +280,7 @@ function positionMindspaceEditMenu() {
 
 function setMindspaceEditMode(mode) {
     if (renamingMindspaceId) cancelInlineRename();
-    if (!mode && mindspaceName !== null) {
+    if (!mode && mindspaceId !== null) {
         const titleInput = main.querySelector(".document-title-input");
         if (titleInput) {
             const openedMindspace = getOpenedMindspace();
@@ -313,49 +315,57 @@ function setMindspaceEditMode(mode) {
     updateMindspaceEditPlacement();
 }
 
-function getRecentMindspaceNames() {
-    const storedNames = localStorage.getItem(recentMindspacesStorageKey);
-    if (!storedNames) return [];
+function getRecentMindspaceIds() {
+    const storedIdsValue = localStorage.getItem(recentMindspacesStorageKey);
+    if (!storedIdsValue) return [];
 
-    const names = JSON.parse(storedNames);
-    if (!Array.isArray(names) || names.some((name) => typeof name !== "string")) {
-        throw new Error("Stored recent MindSpaces must be an array of names.");
+    const storedIds = JSON.parse(storedIdsValue);
+    if (!Array.isArray(storedIds) || storedIds.some((id) => typeof id !== "string")) {
+        throw new Error("Stored recent MindSpaces must be an array of IDs.");
     }
 
-    return names;
+    const mindspaces = getMindspaces();
+    const ids = storedIds.map((id) => {
+        if (mindspaces.some((mindspace) => mindspace.id === id)) return id;
+        const matches = mindspaces.filter((mindspace) => mindspace.name === id);
+        return matches.length === 1 ? matches[0].id : null;
+    }).filter(Boolean);
+    if (ids.length !== storedIds.length || ids.some((id, index) => id !== storedIds[index])) {
+        localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
+    }
+    return ids;
 }
 
 function renderRecentMindspaces() {
-    const existingNames = new Set(getMindspaces().map((mindspace) => mindspace.name));
-    const storedNames = getRecentMindspaceNames();
-    const names = storedNames.filter((name) => existingNames.has(name));
-    if (names.length !== storedNames.length) {
-        localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names));
-    }
+    const mindspacesById = new Map(getMindspaces().map((mindspace) => [mindspace.id, mindspace]));
+    const ids = getRecentMindspaceIds();
     recentMindspaceList.replaceChildren();
-    recentMindspaces.hidden = names.length === 0;
+    recentMindspaces.hidden = ids.length === 0;
 
-    names.forEach((name) => {
+    ids.forEach((id) => {
+        const mindspace = mindspacesById.get(id);
+        if (!mindspace) return;
         const item = document.createElement("li");
         const link = document.createElement("a");
         const documentUrl = new URL(window.location.href);
-        documentUrl.searchParams.set("mindspace", name);
+        documentUrl.searchParams.set("mindspaceId", mindspace.id);
+        documentUrl.searchParams.delete("mindspace");
         link.href = documentUrl.toString();
-        link.textContent = name;
+        link.textContent = mindspace.name;
         item.append(link);
         recentMindspaceList.append(item);
     });
 }
 
-function rememberOpenedMindspace(name) {
-    const names = getRecentMindspaceNames().filter((recentName) => recentName !== name);
-    names.unshift(name);
-    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names.slice(0, 3)));
+function rememberOpenedMindspace(id) {
+    const ids = getRecentMindspaceIds().filter((recentId) => recentId !== id);
+    ids.unshift(id);
+    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids.slice(0, 3)));
 }
 
-function removeMindspaceNameFromRecentNames(name) {
-    const names = getRecentMindspaceNames().filter((recentName) => recentName !== name);
-    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names));
+function removeMindspaceIdFromRecentIds(id) {
+    const ids = getRecentMindspaceIds().filter((recentId) => recentId !== id);
+    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
 }
 
 function getDocumentEditorLine(editor) {
@@ -519,9 +529,11 @@ function confirmMindspaceDeletion() {
 
 function requestPrivatePassword(message, validator = null) {
     return new Promise((resolve) => {
-        privatePasswordInputs.forEach((input) => {
-            input.value = "";
-            input.classList.remove("is-invalid");
+        privatePasswordInput.value = "";
+        privatePasswordSlots.forEach((slot) => {
+            slot.textContent = "";
+            slot.classList.remove("is-invalid");
+            slot.classList.remove("is-valid");
         });
         privatePasswordMessage.textContent = message;
         privatePasswordError.textContent = "Incorrect password. Please try again.";
@@ -531,18 +543,21 @@ function requestPrivatePassword(message, validator = null) {
         privatePasswordDialog.returnValue = "cancel";
 
         privatePasswordDialog.addEventListener("close", () => {
-            const password = privatePasswordInputs.map((input) => input.value).join("");
+            const password = privatePasswordInput.value;
             resolve(privatePasswordDialog.returnValue === "confirm" ? password : null);
             privatePasswordForm.reset();
             privatePasswordValidator = null;
             privatePasswordMessage.textContent = "Please enter a password for this MindSpace.";
             privatePasswordError.textContent = "Incorrect password. Please try again.";
             privatePasswordError.hidden = true;
-            privatePasswordInputs.forEach((input) => input.classList.remove("is-invalid"));
+            privatePasswordSlots.forEach((slot) => {
+                slot.classList.remove("is-invalid");
+                slot.classList.remove("is-valid");
+            });
         }, { once: true });
 
         privatePasswordDialog.showModal();
-        privatePasswordInputs[0].focus();
+        privatePasswordInput.focus();
     });
 }
 
@@ -783,7 +798,7 @@ async function lockOpenedMindspace(mindspaceId) {
         const latestMindspace = getMindspaces().find((item) => item.id === mindspaceId);
         if (editorHidden && state && latestMindspace) {
             mindspaceEditWrapper.hidden = false;
-            showMindspaceDocument(latestMindspace.name, state.editor.innerHTML);
+            showMindspaceDocument(latestMindspace, state.editor.innerHTML);
         }
     } finally {
         mindspaceTransitionInProgress = false;
@@ -795,12 +810,12 @@ privatePasswordForm.addEventListener("submit", async (event) => {
     const submitter = event.submitter;
     if (submitter && submitter.value === "cancel") return;
 
-    const password = privatePasswordInputs.map((input) => input.value).join("");
+    const password = privatePasswordInput.value;
     event.preventDefault();
     if (!/^\d{4}$/.test(password)) {
-        privatePasswordInputs.forEach((input) => {
-            input.classList.add("is-invalid");
-            window.setTimeout(() => input.classList.remove("is-invalid"), 650);
+        privatePasswordSlots.forEach((slot) => {
+            slot.classList.add("is-invalid");
+            window.setTimeout(() => slot.classList.remove("is-invalid"), 650);
         });
         return;
     }
@@ -810,12 +825,13 @@ privatePasswordForm.addEventListener("submit", async (event) => {
             if (!(await privatePasswordValidator(password))) {
                 privatePasswordError.textContent = "Incorrect password. Please try again.";
                 privatePasswordError.hidden = false;
-                privatePasswordInputs.forEach((input) => {
-                    input.value = "";
-                    input.classList.add("is-invalid");
-                    window.setTimeout(() => input.classList.remove("is-invalid"), 650);
+                privatePasswordInput.value = "";
+                privatePasswordSlots.forEach((slot) => {
+                    slot.textContent = "";
+                    slot.classList.add("is-invalid");
+                    window.setTimeout(() => slot.classList.remove("is-invalid"), 650);
                 });
-                privatePasswordInputs[0].focus();
+                privatePasswordInput.focus();
                 return;
             }
         } catch (error) {
@@ -826,39 +842,41 @@ privatePasswordForm.addEventListener("submit", async (event) => {
         }
     }
 
-    privatePasswordDialog.close("confirm");
+    privatePasswordSlots.forEach((slot) => slot.classList.add("is-valid"));
+    await new Promise((resolve) => window.setTimeout(resolve, 650));
+    if (privatePasswordDialog.open) privatePasswordDialog.close("confirm");
 });
 
-privatePasswordInputs.forEach((input, index) => {
-    input.addEventListener("input", () => {
-        const enteredValue = input.value;
-        const containsNonDigit = /\D/.test(enteredValue);
-        input.value = enteredValue.replace(/\D/g, "").slice(0, 1);
-        input.classList.remove("is-invalid");
-        privatePasswordError.textContent = containsNonDigit
-            ? "Only numbers are allowed."
-            : "Incorrect password. Please try again.";
-        privatePasswordError.hidden = !containsNonDigit;
-        if (input.value && privatePasswordInputs[index + 1]) {
-            privatePasswordInputs[index + 1].focus();
-        } else if (input.value && index === privatePasswordInputs.length - 1 && privatePasswordValidator) {
-            privatePasswordForm.requestSubmit();
-        }
+privatePasswordInput.addEventListener("input", () => {
+    const enteredValue = privatePasswordInput.value;
+    const containsNonDigit = /\D/.test(enteredValue);
+    privatePasswordInput.value = enteredValue.replace(/\D/g, "").slice(0, 4);
+    privatePasswordSlots.forEach((slot, index) => {
+        slot.textContent = privatePasswordInput.value[index] ? "•" : "";
+        slot.classList.remove("is-invalid");
+        slot.classList.remove("is-valid");
     });
-    input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter") {
-            event.preventDefault();
-            privatePasswordForm.requestSubmit();
-        } else if (event.key === "Backspace" && !input.value && privatePasswordInputs[index - 1]) {
-            privatePasswordInputs[index - 1].focus();
-        }
-    });
+    privatePasswordError.textContent = containsNonDigit
+        ? "Only numbers are allowed."
+        : "Incorrect password. Please try again.";
+    privatePasswordError.hidden = !containsNonDigit;
+    if (privatePasswordInput.value.length === 4 && privatePasswordValidator) {
+        privatePasswordForm.requestSubmit();
+    }
 });
 
-function showMindspaceDocument(name, content = "") {
+privatePasswordInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+        event.preventDefault();
+        privatePasswordForm.requestSubmit();
+    }
+});
+
+function showMindspaceDocument(mindspaceOrName, content = "") {
     const title = document.createElement("h1");
     title.className = "document-title";
-    const mindspace = getMindspaces().find((item) => item.name === name);
+    const mindspace = typeof mindspaceOrName === "string" ? null : mindspaceOrName;
+    const name = mindspace ? mindspace.name : mindspaceOrName;
     if (mindspace) {
         updateOpenedMindspaceTitle(title, mindspace);
     } else {
@@ -930,12 +948,13 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     const animation = document.createElement("div");
     animation.className = "document-editor character-animation";
     animation.setAttribute("aria-label", "MindSpace text transition");
-    animation.innerHTML = sanitizeMindspaceContent(fromContent);
+    const targetContent = sanitizeMindspaceContent(toContent);
+    animation.innerHTML = targetContent;
 
-    const targetContainer = document.createElement("div");
-    targetContainer.innerHTML = sanitizeMindspaceContent(toContent);
-    const sourceWalker = document.createTreeWalker(animation, NodeFilter.SHOW_TEXT);
-    const targetWalker = document.createTreeWalker(targetContainer, NodeFilter.SHOW_TEXT);
+    const sourceContainer = document.createElement("div");
+    sourceContainer.innerHTML = sanitizeMindspaceContent(fromContent);
+    const sourceWalker = document.createTreeWalker(sourceContainer, NodeFilter.SHOW_TEXT);
+    const targetWalker = document.createTreeWalker(animation, NodeFilter.SHOW_TEXT);
     const sourceNodes = [];
     const targetNodes = [];
     let node = sourceWalker.nextNode();
@@ -952,23 +971,30 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     const toggle = title.querySelector(".mindspace-private-toggle");
     if (toggle) toggle.disabled = true;
 
-    const transitions = sourceNodes.map((sourceNode, nodeIndex) => {
-        const sourceCharacters = Array.from(sourceNode.textContent);
-        const targetCharacters = Array.from(targetNodes[nodeIndex] ? targetNodes[nodeIndex].textContent : "");
-        const run = document.createElement("span");
-        run.className = "mindspace-transition-run";
-        const characters = Array.from(
-            { length: Math.max(sourceCharacters.length, targetCharacters.length) },
-            (_, index) => {
-                const character = document.createElement("span");
-                character.className = "mindspace-transition-character";
-                character.textContent = sourceCharacters[index] || "";
-                run.append(character);
-                return character;
-            }
-        );
-        sourceNode.replaceWith(run);
-        return { characters, targetCharacters };
+    const transitions = targetNodes.map((targetNode, nodeIndex) => {
+        const sourceCharacters = Array.from(sourceNodes[nodeIndex] ? sourceNodes[nodeIndex].textContent : "");
+        const targetCharacters = Array.from(targetNode.textContent);
+        return {
+            targetNode,
+            sourceCharacters,
+            targetCharacters,
+            length: Math.max(sourceCharacters.length, targetCharacters.length),
+            runs: []
+        };
+    });
+    const operationCount = transitions.reduce((count, transition) => count + transition.length, 0);
+    const chunkSize = operationCount > 1500 ? 16 : 1;
+    transitions.forEach((transition) => {
+        const fragment = document.createDocumentFragment();
+        for (let offset = 0; offset < transition.length; offset += chunkSize) {
+            const length = Math.min(chunkSize, transition.length - offset);
+            const run = document.createElement("span");
+            run.className = "mindspace-transition-character";
+            run.textContent = transition.sourceCharacters.slice(offset, offset + length).join("");
+            fragment.append(run);
+            transition.runs.push({ element: run, transition, offset, length, changedCount: 0 });
+        }
+        transition.targetNode.replaceWith(fragment);
     });
 
     const operations = [];
@@ -977,11 +1003,10 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
         : Array.from({ length: transitions.length }, (_, index) => index);
     nodeIndexes.forEach((nodeIndex) => {
         const transition = transitions[nodeIndex];
-        const length = transition.characters.length;
-        for (let offset = 0; offset < length; offset++) {
-            const characterIndex = direction === "rtl" ? length - offset - 1 : offset;
-            operations.push({ transition, characterIndex });
-        }
+        const runs = direction === "rtl" ? transition.runs.slice().reverse() : transition.runs;
+        runs.forEach((run) => {
+            for (let index = 0; index < run.length; index++) operations.push(run);
+        });
     });
 
     document.body.classList.add("document-open");
@@ -989,9 +1014,9 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     main.replaceChildren(title, animation);
     document.title = `${mindspace.name} - MindSpace`;
 
-    if (operations.length === 0) return Promise.resolve();
+    if (operationCount === 0) return Promise.resolve();
 
-    const duration = Math.min(1400, Math.max(200, operations.length * 12));
+    const duration = Math.min(1400, Math.max(200, operationCount * 12));
 
     return new Promise((resolve) => {
         const startedAt = performance.now();
@@ -999,16 +1024,32 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
 
         function animateFrame(timestamp) {
             const progress = Math.min(1, (timestamp - startedAt) / duration);
-            const targetCount = Math.ceil(progress * operations.length);
+            const targetCount = Math.ceil(progress * operationCount);
+            const changedRuns = new Set();
             while (changedCount < targetCount) {
-                const operation = operations[changedCount];
-                const character = operation.transition.characters[operation.characterIndex];
-                character.textContent = operation.transition.targetCharacters[operation.characterIndex] || "";
-                character.classList.add("character-changed");
+                const run = operations[changedCount];
+                run.changedCount++;
+                changedRuns.add(run);
                 changedCount++;
             }
+            changedRuns.forEach((run) => {
+                const transition = run.transition;
+                const updatedCharacters = [];
+                for (let index = 0; index < run.length; index++) {
+                    const characterIndex = run.offset + index;
+                    const isChanged = direction === "rtl"
+                        ? index >= run.length - run.changedCount
+                        : index < run.changedCount;
+                    updatedCharacters.push(isChanged
+                        ? transition.targetCharacters[characterIndex] || ""
+                        : transition.sourceCharacters[characterIndex] || "");
+                }
+                run.element.textContent = updatedCharacters.join("");
+                run.element.classList.add("character-changed");
+            });
 
-            if (changedCount === operations.length) {
+            if (changedCount === operationCount) {
+                animation.innerHTML = targetContent;
                 resolve();
             } else {
                 window.requestAnimationFrame(animateFrame);
@@ -1046,26 +1087,64 @@ function updateOpenedMindspaceTitle(title, mindspace) {
     }
 }
 
-let mindspaceName = new URLSearchParams(window.location.search).get("mindspace");
+const mindspaceSearchParams = new URLSearchParams(window.location.search);
+let mindspaceId = mindspaceSearchParams.get("mindspaceId");
+const legacyMindspaceName = mindspaceSearchParams.get("mindspace");
 
 async function initializeMindspaces() {
     await migrateLegacyPrivateMindspaces();
     renderRecentMindspaces();
 
-    if (mindspaceName === null) {
+    let openedMindspace = mindspaceId === null
+        ? null
+        : getMindspaces().find((item) => item.id === mindspaceId);
+    if (mindspaceId === null && legacyMindspaceName !== null) {
+        const matchingMindspaces = getMindspaces().filter((item) => item.name === legacyMindspaceName);
+        if (matchingMindspaces.length === 1) {
+            [openedMindspace] = matchingMindspaces;
+            mindspaceId = openedMindspace.id;
+        } else if (matchingMindspaces.length > 1) {
+            renderMindspaces();
+            return;
+        }
+    }
+
+    if (mindspaceId === null && legacyMindspaceName === null) {
         renderMindspaces();
         return;
     }
 
-    const openedMindspace = getMindspaces().find((item) => item.name === mindspaceName);
-    if (openedMindspace && openedMindspace.private) {
-        rememberOpenedMindspace(mindspaceName);
-        showLockedMindspaceDocument(openedMindspace);
+    if (!openedMindspace && mindspaceId !== null) {
+        renderMindspaces();
         return;
     }
 
-    rememberOpenedMindspace(mindspaceName);
-    showMindspaceDocument(mindspaceName, openedMindspace ? openedMindspace.content || "" : "");
+    if (openedMindspace && openedMindspace.private) {
+        const unlocked = await promptToUnlockMindspace(openedMindspace);
+        if (!unlocked) {
+            const homeUrl = new URL(window.location.href);
+            homeUrl.searchParams.delete("mindspaceId");
+            homeUrl.searchParams.delete("mindspace");
+            window.history.replaceState({}, "", homeUrl);
+            mindspaceId = null;
+            renderMindspaces();
+            return;
+        }
+
+        unlockedMindspaceKeys.set(openedMindspace.id, unlocked.key);
+        rememberOpenedMindspace(openedMindspace.id);
+        showMindspaceDocument(openedMindspace, unlocked.content);
+        mindspaceEditWrapper.hidden = false;
+        startMindspaceIdleTimer(openedMindspace.id);
+        return;
+    }
+
+    if (openedMindspace) {
+        rememberOpenedMindspace(openedMindspace.id);
+        showMindspaceDocument(openedMindspace, openedMindspace.content || "");
+    } else {
+        showMindspaceDocument(legacyMindspaceName);
+    }
 }
 
 mindspaceEditToggle.addEventListener("click", () => {
@@ -1096,7 +1175,7 @@ mindspaceEditMenu.addEventListener("click", (event) => {
     const modeButton = event.target.closest("[data-edit-mode]");
     if (modeButton) {
         setMindspaceEditMode(modeButton.dataset.editMode);
-        if (mindspaceName !== null) handleOpenedMindspaceEdit(modeButton.dataset.editMode);
+        if (mindspaceId !== null) handleOpenedMindspaceEdit(modeButton.dataset.editMode);
     }
 });
 
@@ -1148,17 +1227,12 @@ function startInlineRename(link, mindspace) {
 }
 
 function getOpenedMindspace() {
-    return getMindspaces().find((mindspace) => mindspace.name === mindspaceName);
-}
-
-function replaceMindspaceNameInRecentNames(oldName, newName) {
-    const names = getRecentMindspaceNames().map((name) => name === oldName ? newName : name);
-    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(names.slice(0, 3)));
+    return getMindspaces().find((mindspace) => mindspace.id === mindspaceId);
 }
 
 async function handleOpenedMindspaceEdit(mode) {
     const mindspaces = getMindspaces();
-    const mindspace = mindspaces.find((item) => item.name === mindspaceName);
+    const mindspace = mindspaces.find((item) => item.id === mindspaceId);
     if (!mindspace) return;
 
     await flushMindspaceDocumentSave(mindspace.id);
@@ -1191,7 +1265,7 @@ async function handleOpenedMindspaceEdit(mode) {
         }
         mindspaces.splice(mindspaces.indexOf(mindspace), 1);
         saveMindspaces(mindspaces);
-        removeMindspaceNameFromRecentNames(mindspace.name);
+        removeMindspaceIdFromRecentIds(mindspace.id);
         clearMindspaceIdleTimer();
         window.location.href = "index.html";
     } else if (mode === "rename") {
@@ -1217,17 +1291,15 @@ function startOpenedMindspaceRename(mindspace) {
             event.preventDefault();
             const newName = input.value.trim();
             if (newName) {
-                const oldName = mindspaceName;
                 const mindspaces = getMindspaces();
                 const selectedMindspace = mindspaces.find((item) => item.id === mindspace.id);
                 if (selectedMindspace) {
                     selectedMindspace.name = newName;
                     saveMindspaces(mindspaces);
-                    replaceMindspaceNameInRecentNames(oldName, newName);
                     const documentUrl = new URL(window.location.href);
-                    documentUrl.searchParams.set("mindspace", newName);
+                    documentUrl.searchParams.set("mindspaceId", selectedMindspace.id);
+                    documentUrl.searchParams.delete("mindspace");
                     window.history.replaceState({}, "", documentUrl);
-                    mindspaceName = newName;
                     document.title = `${newName} - MindSpace`;
                     setMindspaceEditMode(null);
                 }
@@ -1274,7 +1346,7 @@ main.addEventListener("click", async (event) => {
                 );
                 unlockedMindspaceKeys.set(mindspace.id, unlocked.key);
                 mindspaceEditWrapper.hidden = false;
-                showMindspaceDocument(mindspace.name, unlocked.content);
+                showMindspaceDocument(mindspace, unlocked.content);
             } finally {
                 mindspaceTransitionInProgress = false;
             }
@@ -1306,7 +1378,7 @@ main.addEventListener("click", async (event) => {
     } else if (mindspaceEditMode === "delete") {
         if (!(await confirmMindspaceDeletion())) return;
         mindspaces.splice(mindspaces.indexOf(selectedMindspace), 1);
-        removeMindspaceNameFromRecentNames(selectedMindspace.name);
+        removeMindspaceIdFromRecentIds(selectedMindspace.id);
     }
 
     saveMindspaces(mindspaces);
@@ -1355,7 +1427,7 @@ function dismissEscapeModes(restoreFocus = false) {
     mainNav.hidden = true;
     if (restoreFocus && wasNavOpen) menuToggle.focus();
     closeMindspaceEditMenu();
-    if (restoreFocus && mindspaceName === null && document.activeElement instanceof HTMLButtonElement) {
+    if (restoreFocus && mindspaceId === null && document.activeElement instanceof HTMLButtonElement) {
         document.activeElement.blur();
     }
 }
