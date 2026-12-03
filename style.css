@@ -166,9 +166,11 @@ main{
 .private-password-inputs{
     position: relative;
     display: flex;
+    width: max-content;
+    max-width: 100%;
     justify-content: center;
     gap: clamp(6px, 2.5vw, 12px);
-    margin-bottom: 24px;
+    margin: 0 auto 24px;
 }
 
 .private-password-error{
@@ -190,7 +192,10 @@ body.dark-mode .private-password-error{
     margin: 0;
     padding: 0;
     border: 0;
-    opacity: 0.01;
+    opacity: 0;
+    background: transparent;
+    color: transparent;
+    caret-color: transparent;
     font-size: 16px;
     touch-action: manipulation;
 }
