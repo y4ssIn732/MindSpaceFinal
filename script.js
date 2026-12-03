@@ -34,9 +34,60 @@ let mindspaceTransitionInProgress = false;
 let mindspaceIdleTimer = null;
 let idleMindspaceId = null;
 let lastMindspaceActivityAt = 0;
+let modalPageScrollY = 0;
 const unlockedMindspaceKeys = new Map();
 const mindspaceDocumentStates = new Map();
 const documentEncoder = new TextEncoder();
+
+function lockPageScrollForModal() {
+    if (document.documentElement.classList.contains("modal-open")) return;
+
+    modalPageScrollY = window.scrollY;
+    document.documentElement.style.setProperty("--mindspace-page-scroll-top", `${-modalPageScrollY}px`);
+    document.documentElement.classList.add("modal-open");
+    document.body.classList.add("modal-open");
+}
+
+function unlockPageScrollForModal() {
+    if (deleteConfirmation.open || privatePasswordDialog.open) return;
+
+    document.documentElement.classList.remove("modal-open");
+    document.body.classList.remove("modal-open");
+    document.documentElement.style.removeProperty("--mindspace-page-scroll-top");
+    document.documentElement.style.removeProperty("--mindspace-dialog-viewport-height");
+    document.documentElement.style.removeProperty("--mindspace-dialog-center-y");
+    window.scrollTo(0, modalPageScrollY);
+}
+
+function updateModalViewport() {
+    if (!deleteConfirmation.open && !privatePasswordDialog.open) return;
+
+    const viewport = window.visualViewport;
+    const viewportTop = viewport ? viewport.offsetTop : 0;
+    let visibleHeight = viewport ? viewport.height : window.innerHeight;
+    const virtualKeyboard = navigator.virtualKeyboard;
+    if (virtualKeyboard && virtualKeyboard.boundingRect.height > 0) {
+        visibleHeight = Math.min(visibleHeight, virtualKeyboard.boundingRect.top - viewportTop);
+    }
+
+    visibleHeight = Math.max(1, visibleHeight);
+    document.documentElement.style.setProperty("--mindspace-dialog-viewport-height", `${visibleHeight}px`);
+    document.documentElement.style.setProperty(
+        "--mindspace-dialog-center-y",
+        `${viewportTop + visibleHeight / 2}px`
+    );
+}
+
+function showMindspaceModal(dialog) {
+    lockPageScrollForModal();
+    try {
+        dialog.showModal();
+    } catch (error) {
+        unlockPageScrollForModal();
+        throw error;
+    }
+    updateModalViewport();
+}
 
 function getMindspaces() {
     const storedMindspaces = localStorage.getItem(mindspacesStorageKey);
@@ -520,7 +571,7 @@ function confirmMindspaceDeletion() {
             resolve(deleteConfirmation.returnValue === "yes");
         }, { once: true });
         deleteConfirmation.returnValue = "no";
-        deleteConfirmation.showModal();
+        showMindspaceModal(deleteConfirmation);
         if (document.activeElement instanceof HTMLElement) {
             document.activeElement.blur();
         }
@@ -556,7 +607,7 @@ function requestPrivatePassword(message, validator = null) {
             });
         }, { once: true });
 
-        privatePasswordDialog.showModal();
+        showMindspaceModal(privatePasswordDialog);
         privatePasswordInput.focus();
     });
 }
@@ -1493,6 +1544,19 @@ deleteConfirmation.addEventListener("click", (event) => {
     deleteConfirmation.close("no");
     dismissEscapeModes();
 });
+
+[deleteConfirmation, privatePasswordDialog].forEach((dialog) => {
+    dialog.addEventListener("close", unlockPageScrollForModal);
+});
+
+window.addEventListener("resize", updateModalViewport);
+if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", updateModalViewport);
+    window.visualViewport.addEventListener("scroll", updateModalViewport);
+}
+if (navigator.virtualKeyboard) {
+    navigator.virtualKeyboard.addEventListener("geometrychange", updateModalViewport);
+}
 
 privatePasswordDialog.addEventListener("click", (event) => {
     if (event.target !== privatePasswordDialog) return;
