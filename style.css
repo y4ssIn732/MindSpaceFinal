@@ -952,6 +952,22 @@ body.dark-mode #main-nav{
     background-color: var(--mindspace-surface-background);
 }
 
+@media (max-width: 899px){
+    .page-layout{
+        grid-template-columns: 40px minmax(0, 1fr);
+    }
+
+    #main-nav{
+        grid-area: 1 / 1;
+        width: var(--mindspace-sidebar-width);
+        box-shadow: 4px 0 16px rgba(0, 0, 0, 0.14);
+    }
+
+    .page-layout > main{
+        grid-area: 1 / 2;
+    }
+}
+
 @media (min-width: 900px){
     body.dark-mode #main-nav{
         background-color: var(--mindspace-surface-background);
