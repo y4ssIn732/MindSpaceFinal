@@ -4,6 +4,7 @@
 - The long-term goal is to turn MindSpace into an app; continue developing the website as a frontend prototype until the app phase begins.
 - When app development begins, revisit MindSpace privacy and strengthen its protection, including app-appropriate secure storage and key management.
 - Make the website usable across phones, tablets, laptops, and desktops, including different screen sizes and orientations; support touch, mouse, and keyboard input without assuming hover, a large viewport, or a physical keyboard.
+- Keep the entire site consistent in design and behavior, including typography, colors, spacing, and shared UI patterns. Preserve intentional visual differences, such as the distinct typography of the PIN dots, even during broader CSS consistency work unless the user specifically asks to change that difference.
 - Finish the website's design and core features before integrating a backend.
 - Plan for Firebase later: users should be able to create accounts and access their MindSpaces from any device.
 - Plan for MindSpace collaboration: users should be able to add and invite members to a MindSpace.

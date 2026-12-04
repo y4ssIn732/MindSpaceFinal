@@ -7,6 +7,15 @@ const nameInput = document.getElementById("name-input");
 const main = document.querySelector("main");
 const recentMindspaces = document.getElementById("recent-mindspaces");
 const recentMindspaceList = recentMindspaces.querySelector("ul");
+const recentMindspacesMenu = document.getElementById("recent-mindspaces-menu");
+const recentMindspacesToggle = document.getElementById("recent-mindspaces-toggle");
+const createMindspaceAction = document.getElementById("create-mindspace-action");
+const mindspaceSearchToggle = document.getElementById("mindspace-search-toggle");
+const mindspaceSearchPanel = document.getElementById("mindspace-search-panel");
+const mindspaceSearchInput = document.getElementById("mindspace-search-input");
+const mindspaceSearchClear = document.getElementById("mindspace-search-clear");
+const mindspaceSearchStatus = document.getElementById("mindspace-search-status");
+const mindspaceSearchResults = document.getElementById("mindspace-search-results");
 const deleteConfirmation = document.getElementById("delete-confirmation");
 const privatePasswordDialog = document.getElementById("private-password-dialog");
 const privatePasswordForm = document.getElementById("private-password-form");
@@ -18,6 +27,8 @@ const privatePasswordError = document.getElementById("private-password-error");
 const recentMindspacesStorageKey = "recentMindspaces";
 const mindspacesStorageKey = "mindspaces";
 const mindspaceIdleLockDelay = 60 * 1000;
+const sidebarDropdownAnimationDuration = 220;
+const sidebarDropdownCloseTimers = new WeakMap();
 const mindspaceEditToggle = document.getElementById("mindspace-edit-toggle");
 const mindspaceEditLabel = document.getElementById("mindspace-edit-label");
 const mindspaceEditIcon = document.getElementById("mindspace-edit-icon");
@@ -268,14 +279,14 @@ function createMindspaceLink(mindspace) {
     if (mindspace.favorite) {
         link.classList.add("favorite");
         const favoriteIcon = document.createElement("i");
-        favoriteIcon.className = "bi bi-star-fill mindspace-favorite-icon";
+        favoriteIcon.className = "bi bi-star mindspace-favorite-icon function-icon";
         favoriteIcon.setAttribute("aria-hidden", "true");
         link.append(favoriteIcon);
     }
     link.append(name);
     if (mindspace.private) {
         const privateIcon = document.createElement("i");
-        privateIcon.className = "fas fa-eye-slash mindspace-private-icon";
+        privateIcon.className = "bi bi-eye-slash mindspace-private-icon function-icon";
         privateIcon.setAttribute("aria-hidden", "true");
         link.append(privateIcon);
     }
@@ -293,15 +304,50 @@ function renderMindspaces() {
     sortedMindspaces.forEach((mindspace) => {
         main.insertBefore(createMindspaceLink(mindspace), addControl);
     });
+
+    if (mindspaceSearchToggle.getAttribute("aria-expanded") === "true") {
+        renderMindspaceSearchResults();
+    }
+}
+
+function renderMindspaceSearchResults() {
+    const query = mindspaceSearchInput.value.trim();
+    const normalizedQuery = query.toLocaleLowerCase();
+    const matches = normalizedQuery
+        ? getMindspaces().filter((mindspace) => mindspace.name.toLocaleLowerCase().includes(normalizedQuery))
+        : [];
+
+    mindspaceSearchResults.replaceChildren();
+    mindspaceSearchClear.hidden = !query;
+
+    if (!query) {
+        mindspaceSearchStatus.textContent = "Search by name to find a MindSpace.";
+        return;
+    }
+
+    if (matches.length === 0) {
+        mindspaceSearchStatus.textContent = "No MindSpaces found.";
+        return;
+    }
+
+    mindspaceSearchStatus.textContent = `${matches.length} ${matches.length === 1 ? "MindSpace" : "MindSpaces"} found.`;
+    matches.forEach((mindspace) => {
+        const item = document.createElement("li");
+        item.append(createMindspaceLink(mindspace));
+        mindspaceSearchResults.append(item);
+    });
 }
 
 function closeMindspaceEditMenu() {
-    mindspaceEditMenu.hidden = true;
-    mindspaceEditToggle.setAttribute("aria-expanded", "false");
+    setSidebarDropdownOpen(mindspaceEditToggle, mindspaceEditMenu, false);
+}
+
+function closeMindspaceSearch() {
+    setSidebarDropdownOpen(mindspaceSearchToggle, mindspaceSearchPanel, false);
 }
 
 function updateMindspaceEditPlacement() {
-    const shouldBeInNavigation = window.innerWidth <= 500 && !mindspaceEditMode;
+    const shouldBeInNavigation = !mindspaceEditMode;
     if (shouldBeInNavigation) {
         mindspaceEditNavSlot.hidden = false;
         if (mindspaceEditWrapper.parentElement !== mindspaceEditNavSlot) {
@@ -316,17 +362,6 @@ function updateMindspaceEditPlacement() {
         closeMindspaceEditMenu();
         headerActions.insertBefore(mindspaceEditWrapper, themeToggle);
     }
-}
-
-function positionMindspaceEditMenu() {
-    const buttonBounds = mindspaceEditToggle.getBoundingClientRect();
-    const menuWidth = mindspaceEditMenu.getBoundingClientRect().width;
-    const viewportWidth = document.documentElement.clientWidth;
-    const rightMargin = 12;
-    const desiredRight = viewportWidth - buttonBounds.right;
-    const maximumRight = viewportWidth - menuWidth - rightMargin;
-    mindspaceEditMenu.style.top = `${buttonBounds.bottom + 8}px`;
-    mindspaceEditMenu.style.right = `${Math.max(rightMargin, Math.min(desiredRight, maximumRight))}px`;
 }
 
 function setMindspaceEditMode(mode) {
@@ -345,13 +380,8 @@ function setMindspaceEditMode(mode) {
     }
     mindspaceEditMode = mode;
     headerActions.classList.toggle("is-editing", Boolean(mode));
-    if (mode) {
-        menuToggle.setAttribute("aria-expanded", "false");
-        menuToggle.setAttribute("aria-label", "Navigation öffnen");
-        mainNav.hidden = true;
-    }
     mindspaceEditLabel.hidden = !mode;
-    mindspaceEditIcon.className = mode ? "bi bi-x-lg" : "bi bi-pencil-square";
+    mindspaceEditIcon.className = mode ? "bi bi-x-lg function-icon" : "bi bi-pencil-square function-icon";
     mindspaceEditToggle.classList.toggle("is-editing", Boolean(mode));
     mindspaceEditToggle.setAttribute("aria-label", mode ? "Bearbeitung beenden" : "MindSpaces bearbeiten");
     const modeNames = {
@@ -1118,7 +1148,7 @@ function updateOpenedMindspaceTitle(title, mindspace) {
 
     if (mindspace.favorite) {
         const favoriteIcon = document.createElement("i");
-        favoriteIcon.className = "bi bi-star-fill mindspace-favorite-icon";
+        favoriteIcon.className = "bi bi-star mindspace-favorite-icon function-icon";
         favoriteIcon.setAttribute("aria-hidden", "true");
         title.prepend(favoriteIcon);
     }
@@ -1131,7 +1161,7 @@ function updateOpenedMindspaceTitle(title, mindspace) {
         privateToggle.setAttribute("aria-label", isUnlocked ? "MindSpace sperren" : "MindSpace entsperren");
         privateToggle.title = isUnlocked ? "MindSpace sperren" : "MindSpace entsperren";
         const privateIcon = document.createElement("i");
-        privateIcon.className = `fas ${isUnlocked ? "fa-eye" : "fa-eye-slash"} mindspace-private-icon`;
+        privateIcon.className = `bi ${isUnlocked ? "bi-eye" : "bi-eye-slash"} mindspace-private-icon function-icon`;
         privateIcon.setAttribute("aria-hidden", "true");
         privateToggle.append(privateIcon);
         title.append(privateToggle);
@@ -1205,22 +1235,13 @@ mindspaceEditToggle.addEventListener("click", () => {
     }
 
     const isOpen = mindspaceEditToggle.getAttribute("aria-expanded") === "true";
-    if (isOpen) {
-        closeMindspaceEditMenu();
-    } else {
-        mindspaceEditMenu.hidden = false;
-        positionMindspaceEditMenu();
-        mindspaceEditToggle.setAttribute("aria-expanded", "true");
-    }
+    setSidebarDropdownOpen(mindspaceEditToggle, mindspaceEditMenu, !isOpen);
 });
 
 window.addEventListener("resize", () => {
+    updateNavigationLayout();
     updateMindspaceEditPlacement();
-    if (!mindspaceEditMenu.hidden) positionMindspaceEditMenu();
 });
-window.addEventListener("scroll", () => {
-    if (!mindspaceEditMenu.hidden) positionMindspaceEditMenu();
-}, true);
 
 mindspaceEditMenu.addEventListener("click", (event) => {
     const modeButton = event.target.closest("[data-edit-mode]");
@@ -1440,13 +1461,15 @@ main.addEventListener("click", async (event) => {
     renderRecentMindspaces();
 });
 
-addButton.addEventListener("click", () => {
+function openMindspaceInput() {
     addControl.classList.add("expanded");
     addButton.hidden = true;
     nameInput.hidden = false;
     updateMindspaceInputWidth();
     nameInput.focus();
-});
+}
+
+addButton.addEventListener("click", openMindspaceInput);
 
 function updateMindspaceInputWidth() {
     const styles = getComputedStyle(nameInput);
@@ -1469,18 +1492,17 @@ function resetMindspaceInput() {
 }
 
 function dismissEscapeModes(restoreFocus = false) {
+    const wasSearchOpen = mindspaceSearchToggle.getAttribute("aria-expanded") === "true";
     if (mindspaceEditMode) setMindspaceEditMode(null);
     if (!nameInput.hidden) resetMindspaceInput();
 
-    const wasNavOpen = !mainNav.hidden;
-    menuToggle.setAttribute("aria-expanded", "false");
-    menuToggle.setAttribute("aria-label", "Navigation öffnen");
-    mainNav.hidden = true;
-    if (restoreFocus && wasNavOpen) menuToggle.focus();
+    closeMindspaceSearch();
     closeMindspaceEditMenu();
+    setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, false);
     if (restoreFocus && mindspaceId === null && document.activeElement instanceof HTMLButtonElement) {
         document.activeElement.blur();
     }
+    if (restoreFocus && wasSearchOpen) mindspaceSearchToggle.focus();
 }
 
 nameInput.addEventListener("input", updateMindspaceInputWidth);
@@ -1515,28 +1537,166 @@ nameInput.addEventListener("keydown", (event) => {
 });
 
 document.body.classList.toggle("dark-mode", isDarkModeOnLoad);
-themeIcon.className = isDarkModeOnLoad ? "bi bi-moon-stars" : "bi bi-sun";
+themeIcon.className = isDarkModeOnLoad ? "bi bi-moon-stars function-icon" : "bi bi-sun function-icon";
 themeToggle.setAttribute("aria-label", isDarkModeOnLoad ? "White mode aktivieren" : "Dark mode aktivieren");
 themeToggle.setAttribute("aria-pressed", String(isDarkModeOnLoad));
 
 themeToggle.addEventListener("click", () => {
     const isDarkMode = document.body.classList.toggle("dark-mode");
     localStorage.setItem("theme", isDarkMode ? "dark" : "light");
-    themeIcon.className = isDarkMode ? "bi bi-moon-stars" : "bi bi-sun";
+    themeIcon.className = isDarkMode ? "bi bi-moon-stars function-icon" : "bi bi-sun function-icon";
     themeToggle.setAttribute("aria-label", isDarkMode ? "White mode aktivieren" : "Dark mode aktivieren");
     themeToggle.setAttribute("aria-pressed", String(isDarkMode));
 });
 
-const menuToggle = document.getElementById("menu-toggle");
 const mainNav = document.getElementById("main-nav");
+const sidebarResizeHandle = document.getElementById("sidebar-resize-handle");
+const pageLayout = document.querySelector(".page-layout");
+const sidebarResizeThreshold = 120;
+let sidebarResizeState = null;
+let previousNavigationMode = null;
 
+function isWideNavigation() {
+    return window.matchMedia("(min-width: 900px)").matches;
+}
+
+function finishSidebarResize(shouldCommit) {
+    if (!sidebarResizeState) return;
+
+    const { pointerId, startCollapsed, width } = sidebarResizeState;
+    sidebarResizeState = null;
+    pageLayout.style.removeProperty("--mindspace-sidebar-width");
+
+    document.body.classList.toggle(
+        "sidebar-collapsed",
+        shouldCommit ? width < sidebarResizeThreshold : startCollapsed
+    );
+
+    if (sidebarResizeHandle.hasPointerCapture(pointerId)) {
+        sidebarResizeHandle.releasePointerCapture(pointerId);
+    }
+}
+
+sidebarResizeHandle.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+
+    event.preventDefault();
+    const startCollapsed = document.body.classList.contains("sidebar-collapsed");
+    const startWidth = mainNav.getBoundingClientRect().width;
+    sidebarResizeState = {
+        pointerId: event.pointerId,
+        startCollapsed,
+        startWidth,
+        startX: event.clientX,
+        width: startWidth
+    };
+    sidebarResizeHandle.setPointerCapture(event.pointerId);
+});
+
+sidebarResizeHandle.addEventListener("pointermove", (event) => {
+    if (!sidebarResizeState || event.pointerId !== sidebarResizeState.pointerId) return;
+
+    const currentWidth = Math.max(
+        40,
+        Math.min(220, sidebarResizeState.startWidth + event.clientX - sidebarResizeState.startX)
+    );
+
+    pageLayout.style.setProperty("--mindspace-sidebar-width", `${currentWidth}px`);
+    document.body.classList.toggle("sidebar-collapsed", currentWidth < sidebarResizeThreshold);
+    sidebarResizeState.width = currentWidth;
+});
+
+sidebarResizeHandle.addEventListener("pointerup", (event) => {
+    if (sidebarResizeState && event.pointerId === sidebarResizeState.pointerId) {
+        finishSidebarResize(true);
+    }
+});
+
+sidebarResizeHandle.addEventListener("pointercancel", () => finishSidebarResize(false));
+
+function setSidebarDropdownOpen(toggle, menu, isOpen) {
+    const closeTimer = sidebarDropdownCloseTimers.get(menu);
+    if (closeTimer !== undefined) {
+        window.clearTimeout(closeTimer);
+        sidebarDropdownCloseTimers.delete(menu);
+    }
+
+    toggle.setAttribute("aria-expanded", String(isOpen));
+    if (isOpen) {
+        menu.hidden = false;
+
+        if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            menu.classList.add("is-open");
+        } else {
+            window.requestAnimationFrame(() => {
+                if (toggle.getAttribute("aria-expanded") === "true") {
+                    menu.classList.add("is-open");
+                }
+            });
+        }
+        return;
+    }
+
+    menu.classList.remove("is-open");
+    if (menu.hidden) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        menu.hidden = true;
+        return;
+    }
+
+    const timer = window.setTimeout(() => {
+        if (toggle.getAttribute("aria-expanded") === "false") menu.hidden = true;
+        sidebarDropdownCloseTimers.delete(menu);
+    }, sidebarDropdownAnimationDuration);
+    sidebarDropdownCloseTimers.set(menu, timer);
+}
+
+function updateNavigationLayout() {
+    const isWide = isWideNavigation();
+    if (previousNavigationMode !== isWide) {
+        if (sidebarResizeState) finishSidebarResize(false);
+        document.body.classList.toggle("sidebar-collapsed", !isWide);
+        previousNavigationMode = isWide;
+    }
+}
+
+updateNavigationLayout();
 updateMindspaceEditPlacement();
 
-menuToggle.addEventListener("click", () => {
-    const isOpen = menuToggle.getAttribute("aria-expanded") === "true";
-    menuToggle.setAttribute("aria-expanded", String(!isOpen));
-    menuToggle.setAttribute("aria-label", isOpen ? "Navigation öffnen" : "Navigation schließen");
-    mainNav.hidden = isOpen;
+recentMindspacesToggle.addEventListener("click", () => {
+    const isOpen = recentMindspacesToggle.getAttribute("aria-expanded") === "true";
+    setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, !isOpen);
+});
+
+createMindspaceAction.addEventListener("click", () => {
+    openMindspaceInput();
+});
+
+mindspaceSearchToggle.addEventListener("click", () => {
+    const isOpen = mindspaceSearchToggle.getAttribute("aria-expanded") === "true";
+    setSidebarDropdownOpen(mindspaceSearchToggle, mindspaceSearchPanel, !isOpen);
+    if (!isOpen) {
+        renderMindspaceSearchResults();
+        mindspaceSearchInput.focus();
+    }
+});
+
+mindspaceSearchInput.addEventListener("input", renderMindspaceSearchResults);
+mindspaceSearchClear.addEventListener("click", () => {
+    mindspaceSearchInput.value = "";
+    renderMindspaceSearchResults();
+    mindspaceSearchInput.focus();
+});
+
+mindspaceSearchInput.addEventListener("keydown", (event) => {
+    const firstResult = mindspaceSearchResults.querySelector("a.mindspace");
+    if (event.key === "Enter" && firstResult) {
+        event.preventDefault();
+        firstResult.click();
+    } else if (event.key === "ArrowDown" && firstResult) {
+        event.preventDefault();
+        firstResult.focus();
+    }
 });
 
 deleteConfirmation.addEventListener("click", (event) => {
@@ -1572,18 +1732,17 @@ document.addEventListener("click", (event) => {
         element instanceof Element && element.matches(selector)
     );
 
-    if (!occurredWithin(".menu-wrapper")) {
-        menuToggle.setAttribute("aria-expanded", "false");
-        menuToggle.setAttribute("aria-label", "Navigation öffnen");
-        mainNav.hidden = true;
-    }
     if (!occurredWithin(".mindspace-edit-wrapper")) closeMindspaceEditMenu();
+    if (!occurredWithin("#mindspace-search-wrapper")) closeMindspaceSearch();
+    if (!occurredWithin("#recent-mindspaces")) {
+        setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, false);
+    }
 
     if (mindspaceEditMode &&
         !occurredWithin(".mindspace-edit-wrapper, .mindspace, .document-title-input, #delete-confirmation, #private-password-dialog")) {
         dismissEscapeModes();
     }
-    if (!nameInput.hidden && !occurredWithin(".add-control")) {
+    if (!nameInput.hidden && !occurredWithin(".add-control, #create-mindspace-action")) {
         resetMindspaceInput();
         if (mindspaceEditMode) setMindspaceEditMode(null);
     }
