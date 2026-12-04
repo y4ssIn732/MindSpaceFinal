@@ -190,6 +190,7 @@ main{
 }
 
 #delete-confirmation::backdrop,
+#backup-confirmation::backdrop,
 #private-password-dialog::backdrop{
     background-color: rgba(0, 0, 0, 0.55);
 }
@@ -327,6 +328,35 @@ main.document-view{
     gap: 12px;
 }
 
+.document-toolbar{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.document-toolbar-button{
+    box-sizing: border-box;
+    display: inline-grid;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    padding: 0;
+    border: 1px solid currentColor;
+    border-radius: var(--mindspace-control-radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
+.document-save-status{
+    min-height: 1em;
+    margin: -8px 0 0;
+    font-size: 0.85rem;
+    font-weight: 400;
+}
+
 body.document-open{
     display: flex;
     flex-direction: column;
@@ -344,6 +374,7 @@ body.document-open .page-layout{
 
 body.document-open main.document-view{
     grid-column: 2;
+    align-self: stretch;
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden;
@@ -442,6 +473,38 @@ body.document-open .document-editor{
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
+}
+
+.document-editor::-webkit-scrollbar{
+    width: 9px;
+    height: 6px;
+}
+
+.document-editor::-webkit-scrollbar-button,
+.document-editor::-webkit-scrollbar-button:vertical:decrement,
+.document-editor::-webkit-scrollbar-button:vertical:increment{
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
+
+.document-editor::-webkit-scrollbar-track{
+    background: transparent;
+    margin-block: 5px;
+}
+
+.document-editor::-webkit-scrollbar-thumb{
+    border-radius: 999px;
+    border-right: 3px solid transparent;
+    background-color: rgba(128, 128, 128, 0.7);
+    background-clip: padding-box;
+}
+
+@supports (scrollbar-width: thin) and (not selector(::-webkit-scrollbar)){
+    body.document-open .document-editor{
+        scrollbar-color: rgba(128, 128, 128, 0.7) transparent;
+        scrollbar-width: thin;
+    }
 }
 
 .document-editor ul,
@@ -689,6 +752,10 @@ body.dark-mode .mindspace-private-icon{
     gap: 12px;
 }
 
+body.document-open .page-layout{
+    grid-template-rows: minmax(0, 1fr);
+}
+
 #main-nav{
     position: sticky;
     top: 0;
@@ -743,6 +810,36 @@ body.dark-mode .mindspace-private-icon{
 
 #mindspace-search-wrapper{
     position: relative;
+}
+
+#mindspace-backup-wrapper{
+    position: relative;
+}
+
+#mindspace-backup-menu{
+    width: 100%;
+    padding: 4px 0 0;
+}
+
+#mindspace-backup-menu button{
+    display: block;
+    width: 100%;
+    min-height: 40px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--mindspace-control-radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.95rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+#mindspace-backup-status{
+    margin: 8px 10px;
+    font-size: 0.85rem;
+    font-weight: 400;
 }
 
 #mindspace-search-panel{
@@ -834,6 +931,11 @@ body.dark-mode .mindspace-private-icon{
     .sidebar-primary-action:hover{
         background-color: var(--mindspace-hover-background);
     }
+
+    #mindspace-backup-menu button:hover,
+    .document-toolbar-button:hover{
+        background-color: var(--mindspace-hover-background);
+    }
 }
 
 #main-nav a{
@@ -841,11 +943,15 @@ body.dark-mode .mindspace-private-icon{
     display: flex;
     min-height: 44px;
     align-items: center;
-    padding: 0 12px;
+    padding: 0 10px;
     color: inherit;
     text-decoration: none;
     border-radius: var(--mindspace-control-radius);
     font-size: var(--mindspace-navigation-font-size);
+}
+
+#main-nav #mindspace-edit-menu button{
+    padding: 0 10px;
 }
 
 #main-nav a:focus-visible{
@@ -853,7 +959,9 @@ body.dark-mode .mindspace-private-icon{
 }
 
 @media (hover: hover){
-    #main-nav a:hover{
+    #main-nav a:hover,
+    #main-nav #mindspace-edit-nav-slot #mindspace-edit-toggle:hover,
+    #main-nav #recent-mindspaces-toggle:hover{
         background-color: var(--mindspace-hover-background);
     }
 }
@@ -880,13 +988,13 @@ body.dark-mode .mindspace-private-icon{
     min-height: 44px;
     align-items: center;
     justify-content: flex-start;
-    padding: 0 12px;
+    padding: 0 10px;
     border: 0;
     border-radius: var(--mindspace-control-radius);
     background: transparent;
     color: inherit;
     font: inherit;
-    font-size: 0.92rem;
+    font-size: var(--mindspace-navigation-font-size);
     text-align: left;
     cursor: pointer;
 }
@@ -912,15 +1020,7 @@ body.dark-mode .mindspace-private-icon{
     }
 
     .page-layout{
-        gap: 24px;
-    }
-
-    body.document-open .page-layout{
-        grid-template-rows: minmax(0, 1fr);
-    }
-
-    #main-nav a{
-        padding-left: 0;
+        gap: 12px;
     }
 
     #recent-mindspaces h2{
@@ -928,7 +1028,7 @@ body.dark-mode .mindspace-private-icon{
     }
 
     #recent-mindspaces-toggle{
-        padding: 0;
+        padding: 0 10px;
     }
 
     #main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-toggle{
@@ -991,7 +1091,7 @@ body.dark-mode .popup-panel{
         width: 100%;
         max-height: 0;
         overflow: hidden;
-        padding: 4px 0 0;
+        padding: 0;
         border: 0;
         border-radius: 0;
         background: transparent;
@@ -1000,6 +1100,7 @@ body.dark-mode .popup-panel{
         transform: translateY(-6px);
         transition:
             max-height 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+            padding-top 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
             opacity 160ms ease,
             transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
     }
@@ -1017,16 +1118,25 @@ body.dark-mode .popup-panel{
     }
 
     #main-nav #mindspace-edit-menu.is-open,
+    #main-nav #mindspace-backup-menu.is-open,
     #main-nav #recent-mindspaces-menu.is-open{
         max-height: 220px;
         opacity: 1;
         transform: translateY(0);
     }
 
+    #main-nav #mindspace-edit-menu.is-open{
+        padding-top: 4px;
+    }
+
     #main-nav #mindspace-search-panel.is-open{
         max-height: 360px;
         opacity: 1;
         transform: translateY(0);
+    }
+
+    #main-nav #mindspace-backup-menu.is-open{
+        padding-top: 4px;
     }
 
     #main-nav #recent-mindspaces-menu{
@@ -1146,7 +1256,7 @@ body.dark-mode #logo-image-text{
     box-sizing: border-box;
     width: 100%;
     justify-content: flex-start;
-    padding: 0 12px;
+    padding: 0 10px;
     border-radius: var(--mindspace-control-radius);
     font-size: var(--mindspace-navigation-font-size);
     transform: none;
@@ -1161,10 +1271,6 @@ body.dark-mode #logo-image-text{
 }
 
 @media (min-width: 900px){
-    #main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-toggle{
-        padding: 0;
-    }
-
     #main-nav .sidebar-dropdown-icon{
         display: inline-flex;
         margin-left: auto;
@@ -1181,7 +1287,18 @@ body.dark-mode #logo-image-text{
         right: auto;
         width: 100%;
         overflow: hidden;
-        padding: 4px 0 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+    }
+
+    #mindspace-backup-menu{
+        position: static;
+        width: 100%;
+        overflow: hidden;
+        padding: 0;
         border: 0;
         border-radius: 0;
         background: transparent;
@@ -1196,6 +1313,7 @@ body.dark-mode #logo-image-text{
         transform: translateY(-6px);
         transition:
             max-height 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
+            padding-top 220ms cubic-bezier(0.2, 0.8, 0.2, 1),
             opacity 160ms ease,
             transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
     }
@@ -1214,26 +1332,29 @@ body.dark-mode #logo-image-text{
     }
 
     #recent-mindspaces-menu a{
-        padding-left: 12px;
+        padding-left: 10px;
     }
 
     #mindspace-edit-menu.is-open,
+    #mindspace-backup-menu.is-open,
     #recent-mindspaces-menu.is-open{
         max-height: 220px;
         opacity: 1;
         transform: translateY(0);
     }
 
+    #mindspace-edit-menu.is-open{
+        padding-top: 4px;
+    }
+
+    #mindspace-backup-menu.is-open{
+        padding-top: 4px;
+    }
+
     #mindspace-search-panel.is-open{
         max-height: 360px;
         opacity: 1;
         transform: translateY(0);
-    }
-
-    #mindspace-edit-menu button{
-        box-sizing: border-box;
-        padding: 8px 0 8px 12px;
-        border-radius: 0;
     }
 
     body.dark-mode #main-nav #mindspace-edit-menu{
@@ -1284,12 +1405,14 @@ body.sidebar-collapsed #main-nav #recent-mindspaces-toggle .sidebar-collapsed-ic
 }
 
 body.sidebar-collapsed #main-nav .mindspace-edit-wrapper,
-body.sidebar-collapsed #main-nav #recent-mindspaces{
+body.sidebar-collapsed #main-nav #recent-mindspaces,
+body.sidebar-collapsed #main-nav #mindspace-backup-wrapper{
     position: relative;
 }
 
 body.sidebar-collapsed #main-nav #mindspace-edit-menu,
-body.sidebar-collapsed #main-nav #recent-mindspaces-menu{
+body.sidebar-collapsed #main-nav #recent-mindspaces-menu,
+body.sidebar-collapsed #main-nav #mindspace-backup-menu{
     position: absolute;
     top: 0;
     left: calc(100% + 8px);
@@ -1309,7 +1432,7 @@ body.sidebar-collapsed #main-nav #mindspace-search-panel{
     z-index: 1002;
     width: min(280px, calc(100vw - 80px));
     max-height: 0;
-    padding: 0 12px;
+    padding: 0 10px;
     border: 0;
     border-radius: var(--mindspace-surface-radius);
     background-color: transparent;
@@ -1317,7 +1440,8 @@ body.sidebar-collapsed #main-nav #mindspace-search-panel{
 }
 
 body.sidebar-collapsed #main-nav #mindspace-edit-menu.is-open,
-body.sidebar-collapsed #main-nav #recent-mindspaces-menu.is-open{
+body.sidebar-collapsed #main-nav #recent-mindspaces-menu.is-open,
+body.sidebar-collapsed #main-nav #mindspace-backup-menu.is-open{
     max-height: 220px;
     padding: 8px;
     border: 2px solid currentColor;
@@ -1334,7 +1458,8 @@ body.sidebar-collapsed #main-nav #mindspace-search-panel.is-open{
 }
 
 body.dark-mode.sidebar-collapsed #main-nav #mindspace-edit-menu,
-body.dark-mode.sidebar-collapsed #main-nav #recent-mindspaces-menu{
+body.dark-mode.sidebar-collapsed #main-nav #recent-mindspaces-menu,
+body.dark-mode.sidebar-collapsed #main-nav #mindspace-backup-menu{
     background-color: var(--mindspace-surface-background);
 }
 
