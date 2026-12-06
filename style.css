@@ -1168,6 +1168,12 @@ body.dark-mode #logo-image-text{
         flex-wrap: wrap;
     }
 
+    main .mindspace{
+        flex: 0 0 100%;
+        width: 100%;
+        max-width: 100%;
+    }
+
     #logo{
         font-size: clamp(1.65rem, 8vw, 2.25rem);
     }
