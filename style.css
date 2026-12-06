@@ -749,7 +749,11 @@ body.dark-mode .mindspace-private-icon{
     position: relative;
     grid-template-columns: var(--mindspace-sidebar-width) minmax(0, 1fr);
     align-items: start;
-    gap: 12px;
+    gap: 0;
+}
+
+.page-layout > main{
+    margin-left: 12px;
 }
 
 body.document-open .page-layout{
@@ -1049,6 +1053,7 @@ body.dark-mode #main-nav{
 
     .page-layout > main{
         grid-area: 1 / 2;
+        margin-left: calc(12px - var(--mindspace-page-side-padding));
     }
 }
 
