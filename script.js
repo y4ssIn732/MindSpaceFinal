@@ -5,6 +5,9 @@ const addControl = document.querySelector(".add-control");
 const addButton = document.getElementById("add-button");
 const nameInput = document.getElementById("name-input");
 const main = document.querySelector("main");
+const homeScrollbar = document.getElementById("home-scrollbar");
+const homeScrollbarTrack = homeScrollbar.querySelector(".home-scrollbar-track");
+const homeScrollbarThumb = homeScrollbar.querySelector(".home-scrollbar-thumb");
 const recentMindspaces = document.getElementById("recent-mindspaces");
 const recentMindspaceList = recentMindspaces.querySelector("ul");
 const recentMindspacesMenu = document.getElementById("recent-mindspaces-menu");
@@ -56,6 +59,9 @@ let modalPageScrollY = 0;
 const unlockedMindspaceKeys = new Map();
 const mindspaceDocumentStates = new Map();
 const documentEncoder = new TextEncoder();
+const homeScrollbarResizeObserver = typeof ResizeObserver === "undefined"
+    ? null
+    : new ResizeObserver(updateHomeScrollbar);
 
 function lockPageScrollForModal() {
     if (document.documentElement.classList.contains("modal-open")) return;
@@ -392,10 +398,48 @@ function renderMindspaces() {
         main.insertBefore(createMindspaceLink(mindspace), addControl);
     });
 
+    observeHomeScrollbarContent();
+
     if (mindspaceSearchToggle.getAttribute("aria-expanded") === "true") {
         renderMindspaceSearchResults();
     }
 }
+
+function updateHomeScrollbar() {
+    const canDisplay = !document.body.classList.contains("document-open") &&
+        window.matchMedia("(max-width: 899px)").matches;
+    if (!canDisplay) {
+        homeScrollbar.hidden = true;
+        return;
+    }
+
+    homeScrollbar.hidden = false;
+    const scrollHeight = main.scrollHeight;
+    const clientHeight = main.clientHeight;
+    const trackHeight = homeScrollbarTrack.clientHeight;
+    if (scrollHeight <= clientHeight || trackHeight === 0) {
+        homeScrollbar.hidden = true;
+        return;
+    }
+
+    const thumbHeight = Math.min(trackHeight, Math.max(24, trackHeight * clientHeight / scrollHeight));
+    const thumbTravel = trackHeight - thumbHeight;
+    const scrollTravel = scrollHeight - clientHeight;
+    const thumbOffset = scrollTravel > 0 ? main.scrollTop / scrollTravel * thumbTravel : 0;
+    homeScrollbarThumb.style.height = `${thumbHeight}px`;
+    homeScrollbarThumb.style.transform = `translateY(${thumbOffset}px)`;
+}
+
+function observeHomeScrollbarContent() {
+    if (homeScrollbarResizeObserver) {
+        homeScrollbarResizeObserver.disconnect();
+        homeScrollbarResizeObserver.observe(main);
+        Array.from(main.children).forEach((child) => homeScrollbarResizeObserver.observe(child));
+    }
+    updateHomeScrollbar();
+}
+
+main.addEventListener("scroll", updateHomeScrollbar, { passive: true });
 
 function renderMindspaceSearchResults() {
     const query = mindspaceSearchInput.value.trim();
@@ -1375,6 +1419,7 @@ mindspaceEditToggle.addEventListener("click", () => {
 window.addEventListener("resize", () => {
     updateNavigationLayout();
     updateMindspaceEditPlacement();
+    updateHomeScrollbar();
 });
 
 mindspaceEditMenu.addEventListener("click", (event) => {

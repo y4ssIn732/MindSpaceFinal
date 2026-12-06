@@ -1070,10 +1070,23 @@ body.dark-mode #main-nav{
         grid-template-columns: 40px minmax(0, 1fr);
     }
 
+    body:not(.document-open) .page-layout{
+        grid-template-columns: 40px minmax(0, 1fr) 8px;
+    }
+
     #main-nav{
         grid-area: 1 / 1;
         width: var(--mindspace-sidebar-width);
         box-shadow: 4px 0 16px rgba(0, 0, 0, 0.14);
+    }
+
+    body:not(.document-open) .page-layout > main{
+        grid-area: 1 / 2;
+        scrollbar-width: none;
+    }
+
+    body:not(.document-open) .page-layout > main::-webkit-scrollbar{
+        display: none;
     }
 
     .page-layout > main{
@@ -1081,6 +1094,38 @@ body.dark-mode #main-nav{
         margin-left: calc(12px - var(--mindspace-page-side-padding));
         margin-right: 0;
         padding-right: 8px;
+    }
+
+    body:not(.document-open) .home-scrollbar{
+        display: block;
+        grid-area: 1 / 3;
+        align-self: stretch;
+        min-height: 0;
+        margin: 12px 0;
+    }
+
+    .home-scrollbar[hidden]{
+        display: none;
+    }
+
+    .home-scrollbar-track{
+        position: relative;
+        width: 4px;
+        height: 100%;
+        margin: 0 auto;
+        border-radius: 2px;
+        background-color: rgba(128, 128, 128, 0.18);
+    }
+
+    .home-scrollbar-thumb{
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 100%;
+        min-height: 24px;
+        border-radius: 2px;
+        background-color: currentColor;
+        opacity: 0.45;
     }
 }
 
