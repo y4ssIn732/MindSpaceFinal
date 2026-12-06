@@ -90,7 +90,7 @@ main{
     align-items: flex-start;
     justify-content: flex-start;
     gap: 12px;
-    padding: 24px 0;
+    padding: 12px 0;
 }
 
 #add-button,
