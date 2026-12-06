@@ -365,6 +365,30 @@ body.document-open{
     overflow: hidden;
 }
 
+body:not(.document-open){
+    height: var(--mindspace-viewport-height);
+    min-height: 0;
+    overflow: hidden;
+}
+
+body:not(.document-open) header{
+    flex: 0 0 auto;
+}
+
+body:not(.document-open) .page-layout{
+    flex: 1 1 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+    min-height: 0;
+}
+
+body:not(.document-open) .page-layout > main{
+    align-self: stretch;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
 body.document-open .page-layout{
     display: grid;
     flex: 1 1 0;
