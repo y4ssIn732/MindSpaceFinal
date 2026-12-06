@@ -967,7 +967,7 @@ body.document-open .page-layout{
 }
 
 #recent-mindspaces h2{
-    margin: 8px 12px 4px;
+    margin: 8px 10px 4px;
     font-size: 0.9rem;
 }
 
@@ -1017,22 +1017,6 @@ body.document-open .page-layout{
     body{
         display: flex;
         flex-direction: column;
-    }
-
-    .page-layout{
-        gap: 12px;
-    }
-
-    #recent-mindspaces h2{
-        margin-left: 0;
-    }
-
-    #recent-mindspaces-toggle{
-        padding: 0 10px;
-    }
-
-    #main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-toggle{
-        padding-left: 0;
     }
 
     main .mindspace{
@@ -1144,18 +1128,6 @@ body.dark-mode .popup-panel{
         padding: 4px 0 0;
     }
 
-    #main-nav #recent-mindspaces-menu a{
-        padding-left: 12px;
-    }
-
-    #main-nav #mindspace-edit-menu button{
-        padding: 8px 0 8px 12px;
-    }
-
-    #main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-toggle{
-        padding: 0 12px;
-    }
-
     #main-nav #mindspace-edit-nav-slot:not([hidden]) #mindspace-edit-nav-label{
         display: inline;
     }
@@ -1187,53 +1159,24 @@ body.dark-mode #logo-image-text{
 }
 
 @media (max-width: 520px){
-    body{
-        padding:
-            max(12px, env(safe-area-inset-top, 0px))
-            max(12px, env(safe-area-inset-right, 0px))
-            max(12px, env(safe-area-inset-bottom, 0px))
-            max(12px, env(safe-area-inset-left, 0px));
-    }
-
     header{
         flex-wrap: wrap;
-        gap: 12px;
     }
 
     #logo{
         font-size: clamp(1.65rem, 8vw, 2.25rem);
     }
 
-    .header-actions{
-        gap: 8px;
-    }
-
     #mindspace-edit-toggle{
-        gap: 8px;
-        padding: 0 4px;
         font-size: 1.2rem;
-    }
-
-    main{
-        gap: 12px;
-        padding: 16px 0;
-    }
-
-    main.document-view{
-        gap: 12px;
     }
 
     .document-title{
         font-size: clamp(1.2rem, 5vw, 1.5rem);
     }
 
-    .document-editor{
-        padding: 12px;
-    }
-
     .popup-dialog{
         width: calc(100vw - 24px);
-        padding: clamp(16px, 4.5vw, 22px);
     }
 }
 
@@ -1329,10 +1272,6 @@ body.dark-mode #logo-image-text{
         border: 0;
         background: transparent;
         box-shadow: none;
-    }
-
-    #recent-mindspaces-menu a{
-        padding-left: 10px;
     }
 
     #mindspace-edit-menu.is-open,
