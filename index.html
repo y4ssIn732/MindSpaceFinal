@@ -31,60 +31,72 @@
                     <button type="button" data-edit-mode="delete">Delete <i class="bi bi-trash function-icon" aria-hidden="true"></i></button>
                 </div>
             </div>
-            <button id="theme-toggle" type="button" aria-label="Dark mode aktivieren" aria-pressed="false">
-                <i class="bi bi-sun function-icon" aria-hidden="true"></i>
-            </button>
         </div>
     </header>
     <div class="page-layout">
         <nav id="main-nav" class="popup-panel" aria-label="Hauptnavigation">
             <span id="sidebar-resize-handle" aria-hidden="true"></span>
-            <div class="sidebar-primary-actions">
-                <button id="create-mindspace-action" class="sidebar-action-button sidebar-primary-action" type="button" aria-label="New MindSpace" title="New MindSpace">
-                    <i class="bi bi-plus-lg function-icon" aria-hidden="true"></i>
-                    <span>New MindSpace</span>
-                </button>
-                <div id="mindspace-search-wrapper" role="search">
-                    <button id="mindspace-search-toggle" class="sidebar-action-button" type="button" aria-label="Search MindSpaces" aria-expanded="false" aria-controls="mindspace-search-panel" title="Search">
-                        <i class="bi bi-search function-icon" aria-hidden="true"></i>
-                        <span>Search</span>
-                    </button>
-                    <div id="mindspace-search-panel" class="sidebar-dropdown-menu" hidden>
-                        <label class="visually-hidden" for="mindspace-search-input">Search MindSpaces</label>
+            <div id="main-navigation-page">
+                <div class="sidebar-primary-actions">
+                    <div id="mindspace-search-wrapper" role="search">
                         <div class="sidebar-search-field">
-                            <i class="bi bi-search function-icon" aria-hidden="true"></i>
+                            <button id="mindspace-search-toggle" class="sidebar-action-button" type="button" aria-label="Search MindSpaces" aria-expanded="false" aria-controls="mindspace-search-panel" title="Search">
+                                <i class="bi bi-search function-icon" aria-hidden="true"></i>
+                                <span>Search</span>
+                            </button>
+                            <label class="visually-hidden" for="mindspace-search-input">Search MindSpaces</label>
                             <input id="mindspace-search-input" type="search" placeholder="Search MindSpaces" autocomplete="off" enterkeyhint="search">
                             <button id="mindspace-search-clear" type="button" aria-label="Clear search" hidden>
                                 <i class="bi bi-x-lg function-icon" aria-hidden="true"></i>
                             </button>
                         </div>
-                        <p id="mindspace-search-status" role="status" aria-live="polite">Search by name to find a MindSpace.</p>
-                        <ul id="mindspace-search-results"></ul>
+                        <div id="mindspace-search-panel" class="sidebar-dropdown-menu" hidden>
+                            <p id="mindspace-search-status" role="status" aria-live="polite">Search by name to find a MindSpace.</p>
+                            <ul id="mindspace-search-results"></ul>
+                        </div>
                     </div>
-                </div>
-                <div id="mindspace-backup-wrapper">
-                    <button id="mindspace-backup-toggle" class="sidebar-action-button sidebar-dropdown-toggle" type="button" aria-label="Backup" aria-expanded="false" aria-controls="mindspace-backup-menu" title="Backup">
-                        <i class="bi bi-cloud-arrow-down function-icon" aria-hidden="true"></i>
-                        <span>Backup</span>
+                    <div id="mindspace-edit-nav-slot" hidden></div>
+                    <button id="sidebar-settings-toggle" class="sidebar-action-button" type="button" aria-label="Settings" title="Settings" aria-controls="sidebar-settings-page" aria-expanded="false">
+                        <i class="bi bi-gear function-icon" aria-hidden="true"></i>
+                        <span>Settings</span>
                     </button>
-                    <div id="mindspace-backup-menu" class="sidebar-dropdown-menu" hidden>
-                        <button id="mindspace-backup-export" type="button">Download backup</button>
-                        <button id="mindspace-backup-import" type="button">Restore backup</button>
-                        <input id="mindspace-backup-file" type="file" accept="application/json,.json" hidden>
-                        <p id="mindspace-backup-status" role="status" aria-live="polite"></p>
-                    </div>
                 </div>
+                <div class="sidebar-divider" aria-hidden="true"></div>
+                <section id="recent-mindspaces" aria-label="Recently Opened" hidden>
+                    <button id="recent-mindspaces-toggle" class="sidebar-dropdown-toggle" type="button" aria-expanded="false" aria-controls="recent-mindspaces-menu">
+                        <span>Recently</span>
+                        <i class="bi bi-chevron-down function-icon sidebar-dropdown-icon" aria-hidden="true"></i>
+                        <i class="bi bi-clock-history function-icon sidebar-collapsed-icon" aria-hidden="true"></i>
+                    </button>
+                    <div id="recent-mindspaces-menu" class="sidebar-dropdown-menu" hidden>
+                        <ul></ul>
+                    </div>
+                </section>
             </div>
-            <div class="sidebar-divider" aria-hidden="true"></div>
-            <div id="mindspace-edit-nav-slot" hidden></div>
-            <section id="recent-mindspaces" aria-label="Recently Opened" hidden>
-                <button id="recent-mindspaces-toggle" class="sidebar-dropdown-toggle" type="button" aria-expanded="false" aria-controls="recent-mindspaces-menu">
-                    <span>Recently</span>
-                    <i class="bi bi-chevron-down function-icon sidebar-dropdown-icon" aria-hidden="true"></i>
-                    <i class="bi bi-clock-history function-icon sidebar-collapsed-icon" aria-hidden="true"></i>
-                </button>
-                <div id="recent-mindspaces-menu" class="sidebar-dropdown-menu" hidden>
-                    <ul></ul>
+            <section id="sidebar-settings-page" aria-labelledby="sidebar-settings-title" hidden>
+                <div class="sidebar-settings-header">
+                    <button id="sidebar-settings-back" type="button" aria-label="Back to navigation" title="Back to navigation">
+                        <i class="bi bi-arrow-left function-icon" aria-hidden="true"></i>
+                    </button>
+                    <h2 id="sidebar-settings-title">Settings</h2>
+                </div>
+                <div class="sidebar-settings-actions">
+                    <div id="mindspace-backup-wrapper">
+                        <button id="mindspace-backup-toggle" class="sidebar-action-button sidebar-dropdown-toggle" type="button" aria-label="Backup" aria-expanded="false" aria-controls="mindspace-backup-menu" title="Backup">
+                            <i class="bi bi-cloud-arrow-down function-icon" aria-hidden="true"></i>
+                            <span>Backup</span>
+                        </button>
+                        <div id="mindspace-backup-menu" class="sidebar-dropdown-menu" hidden>
+                            <button id="mindspace-backup-export" type="button">Download backup</button>
+                            <button id="mindspace-backup-import" type="button">Restore backup</button>
+                            <input id="mindspace-backup-file" type="file" accept="application/json,.json" hidden>
+                            <p id="mindspace-backup-status" role="status" aria-live="polite"></p>
+                        </div>
+                    </div>
+                    <button id="theme-toggle" class="sidebar-action-button" type="button" aria-label="Dark mode aktivieren" aria-pressed="false">
+                        <i class="bi bi-sun function-icon" aria-hidden="true"></i>
+                        <span>Theme</span>
+                    </button>
                 </div>
             </section>
         </nav>
