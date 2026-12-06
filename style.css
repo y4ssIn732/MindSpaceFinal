@@ -1079,8 +1079,8 @@ body.dark-mode #main-nav{
     .page-layout > main{
         grid-area: 1 / 2;
         margin-left: calc(12px - var(--mindspace-page-side-padding));
-        margin-right: -6px;
-        padding-right: 8px;
+        margin-right: -2px;
+        padding-right: 10px;
     }
 }
 
