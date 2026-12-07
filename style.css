@@ -353,12 +353,55 @@ body.dark-mode #mindspace-actions-backdrop{
 
 #delete-confirmation::backdrop,
 #backup-confirmation::backdrop,
-#private-password-dialog::backdrop{
+#private-password-dialog::backdrop,
+#favorite-icon-dialog::backdrop{
     background-color: rgba(0, 0, 0, 0.55);
 }
 
 .popup-dialog p{
     margin: 0 0 24px;
+}
+
+#favorite-icon-title{
+    text-align: center;
+}
+
+#favorite-icon-options{
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 24px;
+}
+
+#favorite-icon-options button{
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px;
+    border: 2px solid transparent;
+    border-radius: var(--mindspace-control-radius);
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+#favorite-icon-options button[aria-pressed="true"]{
+    border-color: currentColor;
+}
+
+#favorite-icon-error{
+    color: #c62828;
+}
+
+body.dark-mode #favorite-icon-error{
+    color: #ff6b6b;
+}
+
+@media (hover: hover){
+    #favorite-icon-options button:hover{
+        background-color: var(--mindspace-hover-background);
+    }
 }
 
 .private-password-inputs{

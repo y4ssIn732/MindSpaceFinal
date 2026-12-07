@@ -129,6 +129,14 @@
             </div>
         </form>
     </dialog>
+    <dialog id="favorite-icon-dialog" class="popup-panel popup-dialog" aria-labelledby="favorite-icon-title">
+        <p id="favorite-icon-title">Choose a favorite icon</p>
+        <div id="favorite-icon-options" role="group" aria-label="Favorite icons"></div>
+        <p id="favorite-icon-error" role="alert" hidden></p>
+        <form method="dialog" class="delete-confirmation-actions">
+            <button type="submit" value="cancel">Cancel</button>
+        </form>
+    </dialog>
     <dialog id="private-password-dialog" class="popup-panel popup-dialog" aria-labelledby="private-password-message">
         <form id="private-password-form" method="dialog">
             <p id="private-password-message">Please enter a password for this MindSpace.</p>

@@ -22,6 +22,19 @@ const mindspaceSearchStatus = document.getElementById("mindspace-search-status")
 const mindspaceSearchResults = document.getElementById("mindspace-search-results");
 const deleteConfirmation = document.getElementById("delete-confirmation");
 const backupConfirmation = document.getElementById("backup-confirmation");
+const favoriteIconDialog = document.getElementById("favorite-icon-dialog");
+const favoriteIconOptions = document.getElementById("favorite-icon-options");
+const favoriteIconError = document.getElementById("favorite-icon-error");
+const favoriteIconChoices = [
+    { id: "star", label: "Star" },
+    { id: "heart", label: "Heart" },
+    { id: "lightning", label: "Lightning" },
+    { id: "sun", label: "Sun" },
+    { id: "moon-stars", label: "Moon and stars" },
+    { id: "flower1", label: "Flower" },
+    { id: "bookmark", label: "Bookmark" },
+    { id: "gem", label: "Gem" }
+];
 const mindspaceBackupToggle = document.getElementById("mindspace-backup-toggle");
 const mindspaceBackupMenu = document.getElementById("mindspace-backup-menu");
 const mindspaceBackupExport = document.getElementById("mindspace-backup-export");
@@ -58,6 +71,7 @@ let mindspaceIdleTimer = null;
 let idleMindspaceId = null;
 let lastMindspaceActivityAt = 0;
 let modalPageScrollY = 0;
+let favoriteIconMindspaceId = null;
 const unlockedMindspaceKeys = new Map();
 const mindspaceDocumentStates = new Map();
 const collapsedMindspaceSections = new Set();
@@ -73,7 +87,7 @@ function lockPageScrollForModal() {
 }
 
 function unlockPageScrollForModal() {
-    if (deleteConfirmation.open || backupConfirmation.open || privatePasswordDialog.open) return;
+    if (deleteConfirmation.open || backupConfirmation.open || privatePasswordDialog.open || favoriteIconDialog.open) return;
 
     document.documentElement.classList.remove("modal-open");
     document.body.classList.remove("modal-open");
@@ -84,7 +98,7 @@ function unlockPageScrollForModal() {
 }
 
 function updateModalViewport() {
-    if (!deleteConfirmation.open && !backupConfirmation.open && !privatePasswordDialog.open) return;
+    if (!deleteConfirmation.open && !backupConfirmation.open && !privatePasswordDialog.open && !favoriteIconDialog.open) return;
 
     const viewport = window.visualViewport;
     const viewportTop = viewport ? viewport.offsetTop : 0;
@@ -133,6 +147,8 @@ function isValidMindspace(mindspace) {
         typeof mindspace.id === "string" &&
         typeof mindspace.name === "string" &&
         typeof mindspace.favorite === "boolean" &&
+        (mindspace.favoriteIcon === undefined ||
+            favoriteIconChoices.some((icon) => icon.id === mindspace.favoriteIcon)) &&
         (mindspace.private === undefined || typeof mindspace.private === "boolean") &&
         (mindspace.privatePassword === undefined ||
             (typeof mindspace.privatePassword === "string" && /^\d{4}$/.test(mindspace.privatePassword))) &&
@@ -352,6 +368,13 @@ async function restoreMindspaceBackup(file) {
     }
 }
 
+function createFavoriteIcon(mindspace) {
+    const icon = document.createElement("i");
+    icon.className = `bi bi-${mindspace.favoriteIcon || "star"} mindspace-favorite-icon function-icon`;
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+}
+
 function createMindspaceLink(mindspace) {
     const documentUrl = new URL(window.location.href);
     documentUrl.searchParams.set("mindspaceId", mindspace.id);
@@ -371,10 +394,7 @@ function createMindspaceLink(mindspace) {
         : mindspace.name);
     if (mindspace.favorite) {
         link.classList.add("favorite");
-        const favoriteIcon = document.createElement("i");
-        favoriteIcon.className = "bi bi-star mindspace-favorite-icon function-icon";
-        favoriteIcon.setAttribute("aria-hidden", "true");
-        link.append(favoriteIcon);
+        link.append(createFavoriteIcon(mindspace));
     }
     link.append(name);
     if (mindspace.private) {
@@ -435,6 +455,9 @@ function createMindspaceCard(mindspace) {
         { action: "rename", label: "Rename", icon: "bi-pencil" },
         { action: "delete", label: "Delete", icon: "bi-trash" }
     ];
+    if (mindspace.favorite) {
+        menuActions.splice(1, 0, { action: "change-icon", label: "Change icon", icon: "bi-palette" });
+    }
 
     menuActions.forEach(({ action, label, icon }) => {
         const button = document.createElement("button");
@@ -1466,10 +1489,7 @@ function updateOpenedMindspaceTitle(title, mindspace) {
     title.replaceChildren(name);
 
     if (mindspace.favorite) {
-        const favoriteIcon = document.createElement("i");
-        favoriteIcon.className = "bi bi-star mindspace-favorite-icon function-icon";
-        favoriteIcon.setAttribute("aria-hidden", "true");
-        title.prepend(favoriteIcon);
+        title.prepend(createFavoriteIcon(mindspace));
     }
     if (mindspace.private) {
         const isUnlocked = unlockedMindspaceKeys.has(mindspace.id);
@@ -1714,6 +1734,59 @@ function startOpenedMindspaceRename(mindspace) {
     });
 }
 
+function openFavoriteIconDialog(mindspace) {
+    favoriteIconMindspaceId = mindspace.id;
+    favoriteIconError.hidden = true;
+    favoriteIconError.textContent = "";
+    favoriteIconOptions.replaceChildren();
+    favoriteIconChoices.forEach(({ id, label }) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.favoriteIcon = id;
+        button.setAttribute("aria-label", label);
+        button.setAttribute("aria-pressed", String(id === (mindspace.favoriteIcon || "star")));
+        button.title = label;
+        const icon = document.createElement("i");
+        icon.className = `bi bi-${id} function-icon`;
+        icon.setAttribute("aria-hidden", "true");
+        button.append(icon);
+        favoriteIconOptions.append(button);
+    });
+    showMindspaceModal(favoriteIconDialog);
+    favoriteIconOptions.querySelector('[aria-pressed="true"]').focus();
+}
+
+favoriteIconOptions.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-favorite-icon]");
+    if (!button) return;
+
+    try {
+        const mindspaces = getMindspaces();
+        const mindspace = mindspaces.find((item) => item.id === favoriteIconMindspaceId);
+        if (!mindspace || !mindspace.favorite ||
+            !favoriteIconChoices.some((icon) => icon.id === button.dataset.favoriteIcon)) {
+            throw new Error("The favorite or selected icon is no longer available.");
+        }
+        mindspace.favoriteIcon = button.dataset.favoriteIcon;
+        saveMindspaces(mindspaces);
+        renderMindspaces();
+        renderRecentMindspaces();
+        favoriteIconDialog.close();
+    } catch (error) {
+        console.error("Could not update the favorite icon.", error);
+        favoriteIconError.textContent = "Could not update the icon. Please try again.";
+        favoriteIconError.hidden = false;
+    }
+});
+
+favoriteIconDialog.addEventListener("close", () => {
+    const card = Array.from(main.querySelectorAll(".mindspace-card")).find((item) =>
+        item.querySelector(".mindspace").dataset.mindspaceId === favoriteIconMindspaceId
+    );
+    favoriteIconMindspaceId = null;
+    if (card) card.querySelector(".mindspace-actions-toggle").focus();
+});
+
 async function applyMindspaceCardAction(action, mindspaceId, link) {
     const mindspaces = getMindspaces();
     const mindspace = mindspaces.find((item) => item.id === mindspaceId);
@@ -1725,6 +1798,9 @@ async function applyMindspaceCardAction(action, mindspaceId, link) {
 
     if (action === "favorite") {
         mindspace.favorite = !mindspace.favorite;
+    } else if (action === "change-icon" && mindspace.favorite) {
+        openFavoriteIconDialog(mindspace);
+        return;
     } else if (action === "private") {
         if (!(await setMindspacePrivate(mindspace, true))) return;
     } else if (action === "rename") {
@@ -2198,7 +2274,7 @@ deleteConfirmation.addEventListener("click", (event) => {
     dismissEscapeModes();
 });
 
-[deleteConfirmation, backupConfirmation, privatePasswordDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("close", unlockPageScrollForModal);
 });
 
@@ -2221,6 +2297,10 @@ backupConfirmation.addEventListener("click", (event) => {
     if (event.target !== backupConfirmation) return;
     backupConfirmation.close("no");
     dismissEscapeModes();
+});
+
+favoriteIconDialog.addEventListener("click", (event) => {
+    if (event.target === favoriteIconDialog) favoriteIconDialog.close("cancel");
 });
 
 document.addEventListener("click", (event) => {
@@ -2258,7 +2338,7 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Tab") {
-        if (!document.body.classList.contains("document-open")) event.preventDefault();
+        if (!document.body.classList.contains("document-open") && !favoriteIconDialog.open) event.preventDefault();
     }
 
     if (event.key === "Enter" && mindspaceEditMode) {
@@ -2276,6 +2356,11 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Escape") {
+        if (favoriteIconDialog.open) {
+            event.preventDefault();
+            favoriteIconDialog.close("cancel");
+            return;
+        }
         const openMindspaceActions = main.querySelector(".mindspace-actions-toggle[aria-expanded='true']");
         if (openMindspaceActions) {
             event.preventDefault();
