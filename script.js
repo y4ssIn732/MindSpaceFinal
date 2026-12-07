@@ -391,6 +391,15 @@ function createMindspaceCard(mindspace) {
     card.className = "mindspace-card";
     card.classList.toggle("favorite", Boolean(mindspace.favorite));
     const link = createMindspaceLink(mindspace);
+    const name = link.querySelector("span");
+    const nameViewport = document.createElement("span");
+    nameViewport.className = "mindspace-name";
+    const nameTrack = document.createElement("span");
+    nameTrack.className = "mindspace-name-track";
+    name.className = "mindspace-name-text";
+    name.replaceWith(nameViewport);
+    nameViewport.append(nameTrack);
+    nameTrack.append(name);
     card.append(link);
 
     const actions = document.createElement("div");
@@ -445,6 +454,40 @@ function createMindspaceCard(mindspace) {
     return card;
 }
 
+const reducedMindspaceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function updateMindspaceNameAnimations() {
+    main.querySelectorAll(".mindspace-name").forEach((viewport) => {
+        const track = viewport.querySelector(".mindspace-name-track");
+        const name = track.querySelector(".mindspace-name-text");
+        const duplicate = track.querySelector(".mindspace-name-copy");
+        const nameWidth = name.getBoundingClientRect().width - parseFloat(getComputedStyle(name).paddingRight);
+        const viewportWidth = viewport.getBoundingClientRect().width;
+        const shouldAnimate = !reducedMindspaceMotion.matches &&
+            viewportWidth > 0 &&
+            nameWidth > viewportWidth;
+
+        if (shouldAnimate && !duplicate) {
+            const copy = name.cloneNode(true);
+            copy.classList.add("mindspace-name-copy");
+            copy.setAttribute("aria-hidden", "true");
+            track.append(copy);
+        } else if (!shouldAnimate && duplicate) {
+            duplicate.remove();
+        }
+        viewport.classList.toggle("is-marquee", shouldAnimate);
+        if (shouldAnimate) {
+            viewport.style.setProperty("--mindspace-marquee-duration", `${Math.max(6, (nameWidth + 24) / 40)}s`);
+        } else {
+            viewport.style.removeProperty("--mindspace-marquee-duration");
+        }
+    });
+}
+
+new ResizeObserver(updateMindspaceNameAnimations).observe(main);
+reducedMindspaceMotion.addEventListener("change", updateMindspaceNameAnimations);
+document.fonts.ready.then(updateMindspaceNameAnimations);
+
 function renderMindspaces() {
     const mindspaces = getMindspaces();
     main.querySelectorAll(".mindspace-section").forEach((section) => section.remove());
@@ -482,11 +525,13 @@ function renderMindspaces() {
             else collapsedMindspaceSections.delete(id);
             toggle.setAttribute("aria-expanded", String(!collapsed));
             items.hidden = collapsed;
+            if (!collapsed) updateMindspaceNameAnimations();
         });
         section.append(toggle, items);
         main.append(section);
     });
 
+    updateMindspaceNameAnimations();
     if (mindspaceSearchToggle.getAttribute("aria-expanded") === "true") {
         renderMindspaceSearchResults();
     }
