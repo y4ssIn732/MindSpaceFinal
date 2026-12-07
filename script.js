@@ -48,6 +48,7 @@ const mindspaceEditStatus = document.getElementById("mindspace-edit-status");
 const mindspaceEditWrapper = document.querySelector(".mindspace-edit-wrapper");
 const headerActions = document.querySelector(".header-actions");
 const mindspaceEditNavSlot = document.getElementById("mindspace-edit-nav-slot");
+const mindspaceActionsBackdrop = document.getElementById("mindspace-actions-backdrop");
 let mindspaceEditMode = null;
 let renamingMindspaceId = null;
 let renamingLink = null;
@@ -384,16 +385,75 @@ function createMindspaceLink(mindspace) {
     return link;
 }
 
+function createMindspaceCard(mindspace) {
+    const card = document.createElement("div");
+    card.className = "mindspace-card";
+    card.classList.toggle("favorite", Boolean(mindspace.favorite));
+    const link = createMindspaceLink(mindspace);
+    card.append(link);
+
+    const actions = document.createElement("div");
+    actions.className = "mindspace-actions";
+
+    const toggle = document.createElement("button");
+    toggle.className = "mindspace-actions-toggle";
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", `Actions for ${mindspace.name}`);
+    toggle.setAttribute("aria-expanded", "false");
+    const toggleIcon = document.createElement("i");
+    toggleIcon.className = "bi bi-three-dots function-icon";
+    toggleIcon.setAttribute("aria-hidden", "true");
+    toggle.append(toggleIcon);
+
+    const menu = document.createElement("div");
+    menu.className = "mindspace-actions-menu popup-panel";
+    menu.hidden = true;
+    menu.setAttribute("role", "group");
+    menu.setAttribute("aria-label", `Actions for ${mindspace.name}`);
+
+    const menuActions = [
+        {
+            action: "favorite",
+            label: mindspace.favorite ? "Remove from favorites" : "Add to favorites",
+            icon: mindspace.favorite ? "bi-star-fill" : "bi-star"
+        },
+        {
+            action: "private",
+            label: mindspace.private ? "Make public" : "Make private",
+            icon: mindspace.private ? "bi-eye" : "bi-eye-slash"
+        },
+        { action: "rename", label: "Rename", icon: "bi-pencil" },
+        { action: "delete", label: "Delete", icon: "bi-trash" }
+    ];
+
+    menuActions.forEach(({ action, label, icon }) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.mindspaceAction = action;
+        button.dataset.mindspaceId = mindspace.id;
+        button.append(document.createTextNode(label));
+        const actionIcon = document.createElement("i");
+        actionIcon.className = `bi ${icon} function-icon`;
+        actionIcon.setAttribute("aria-hidden", "true");
+        button.append(actionIcon);
+        menu.append(button);
+    });
+
+    actions.append(toggle, menu);
+    card.append(actions);
+    return card;
+}
+
 function renderMindspaces() {
     const mindspaces = getMindspaces();
-    main.querySelectorAll(".mindspace").forEach((link) => link.remove());
+    main.querySelectorAll(".mindspace-card").forEach((card) => card.remove());
     const sortedMindspaces = mindspaces
         .map((mindspace, index) => ({ mindspace, index }))
         .sort((a, b) => Number(b.mindspace.favorite) - Number(a.mindspace.favorite) || a.index - b.index)
         .map(({ mindspace }) => mindspace);
 
     sortedMindspaces.forEach((mindspace) => {
-        main.append(createMindspaceLink(mindspace));
+        main.append(createMindspaceCard(mindspace));
     });
 
     if (mindspaceSearchToggle.getAttribute("aria-expanded") === "true") {
@@ -432,6 +492,24 @@ function renderMindspaceSearchResults() {
 function closeMindspaceEditMenu() {
     setSidebarDropdownOpen(mindspaceEditToggle, mindspaceEditMenu, false);
 }
+
+function closeMindspaceActionMenus() {
+    main.querySelectorAll(".mindspace-actions-toggle[aria-expanded='true']").forEach((toggle) => {
+        toggle.setAttribute("aria-expanded", "false");
+        const menu = toggle.nextElementSibling;
+        menu.hidden = true;
+        menu.style.removeProperty("left");
+        menu.style.removeProperty("top");
+    });
+    mindspaceActionsBackdrop.hidden = true;
+}
+
+mindspaceActionsBackdrop.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMindspaceActionMenus();
+});
+mindspaceActionsBackdrop.addEventListener("wheel", (event) => event.preventDefault(), { passive: false });
 
 function closeMindspaceSearch() {
     mindspaceSearchWrapper.classList.remove("is-open");
@@ -1401,6 +1479,7 @@ mindspaceEditToggle.addEventListener("click", () => {
 });
 
 window.addEventListener("resize", () => {
+    closeMindspaceActionMenus();
     updateNavigationLayout();
     updateMindspaceEditPlacement();
 });
@@ -1555,7 +1634,84 @@ function startOpenedMindspaceRename(mindspace) {
     });
 }
 
+async function applyMindspaceCardAction(action, mindspaceId, link) {
+    const mindspaces = getMindspaces();
+    const mindspace = mindspaces.find((item) => item.id === mindspaceId);
+    if (!mindspace) return;
+
+    await flushMindspaceDocumentSave(mindspace.id);
+    if ((action === "rename" || action === "delete") &&
+        !(await verifyMindspacePassword(mindspace))) return;
+
+    if (action === "favorite") {
+        mindspace.favorite = !mindspace.favorite;
+    } else if (action === "private") {
+        if (!(await setMindspacePrivate(mindspace, true))) return;
+    } else if (action === "rename") {
+        startInlineRename(link, mindspace);
+        return;
+    } else if (action === "delete") {
+        if (!(await confirmMindspaceDeletion())) return;
+        mindspaces.splice(mindspaces.indexOf(mindspace), 1);
+        removeMindspaceIdFromRecentIds(mindspace.id);
+    } else {
+        return;
+    }
+
+    saveMindspaces(mindspaces);
+    renderMindspaces();
+    renderRecentMindspaces();
+}
+
 main.addEventListener("click", async (event) => {
+    const actionsToggle = event.target.closest(".mindspace-actions-toggle");
+    const actionButton = event.target.closest("[data-mindspace-action]");
+    if (actionsToggle) {
+        event.preventDefault();
+        const isOpen = actionsToggle.getAttribute("aria-expanded") === "true";
+        closeMindspaceActionMenus();
+        if (!isOpen) {
+            const menu = actionsToggle.nextElementSibling;
+            actionsToggle.setAttribute("aria-expanded", "true");
+            menu.hidden = false;
+            mindspaceActionsBackdrop.hidden = false;
+
+            const buttonRect = actionsToggle.getBoundingClientRect();
+            const menuRect = menu.getBoundingClientRect();
+            const margin = 12;
+            const left = Math.max(
+                margin,
+                Math.min(buttonRect.right - menuRect.width, window.innerWidth - menuRect.width - margin)
+            );
+            const belowTop = buttonRect.bottom + 6;
+            const top = belowTop + menuRect.height <= window.innerHeight - margin
+                ? belowTop
+                : Math.max(margin, buttonRect.top - menuRect.height - 6);
+            menu.style.left = `${left}px`;
+            menu.style.top = `${top}px`;
+        }
+        return;
+    }
+
+    closeMindspaceActionMenus();
+    if (actionButton) {
+        event.preventDefault();
+        const card = actionButton.closest(".mindspace-card");
+        const link = card.querySelector(".mindspace");
+        mindspaceEditStatus.textContent = "";
+        try {
+            await applyMindspaceCardAction(
+                actionButton.dataset.mindspaceAction,
+                actionButton.dataset.mindspaceId,
+                link
+            );
+        } catch (error) {
+            console.error("Could not update the MindSpace.", error);
+            mindspaceEditStatus.textContent = "Could not update this MindSpace. Try again.";
+        }
+        return;
+    }
+
     const privateToggle = event.target.closest(".mindspace-private-toggle");
     if (privateToggle) {
         event.preventDefault();
@@ -1919,6 +2075,7 @@ document.addEventListener("click", (event) => {
         element instanceof Element && element.matches(selector)
     );
 
+    if (!occurredWithin(".mindspace-card")) closeMindspaceActionMenus();
     if (!occurredWithin(".mindspace-edit-wrapper")) closeMindspaceEditMenu();
     if (!occurredWithin("#mindspace-search-wrapper")) closeMindspaceSearch();
     if (!occurredWithin("#mindspace-backup-wrapper")) {
@@ -1963,6 +2120,13 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Escape") {
+        const openMindspaceActions = main.querySelector(".mindspace-actions-toggle[aria-expanded='true']");
+        if (openMindspaceActions) {
+            event.preventDefault();
+            closeMindspaceActionMenus();
+            openMindspaceActions.focus();
+            return;
+        }
         dismissEscapeModes(true);
     }
 });

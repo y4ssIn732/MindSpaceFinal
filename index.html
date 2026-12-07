@@ -55,13 +55,17 @@
                             <ul id="mindspace-search-results"></ul>
                         </div>
                     </div>
-                    <div id="mindspace-edit-nav-slot" hidden></div>
+                    <button id="friends-add-button" class="sidebar-action-button" type="button" aria-label="Add friends" title="Add friends" disabled>
+                        <i class="bi bi-person-plus function-icon" aria-hidden="true"></i>
+                        <span>Add friends</span>
+                    </button>
                     <button id="sidebar-settings-toggle" class="sidebar-action-button" type="button" aria-label="Settings" title="Settings" aria-controls="sidebar-settings-page" aria-expanded="false">
                         <i class="bi bi-gear function-icon" aria-hidden="true"></i>
                         <span>Settings</span>
                     </button>
                 </div>
                 <div class="sidebar-divider" aria-hidden="true"></div>
+                <div id="mindspace-edit-nav-slot" hidden></div>
                 <section id="recent-mindspaces" aria-label="Recently Opened" hidden>
                     <button id="recent-mindspaces-toggle" class="sidebar-dropdown-toggle" type="button" aria-expanded="false" aria-controls="recent-mindspaces-menu">
                         <span>Recently</span>
@@ -107,6 +111,7 @@
             </div>
         </main>
     </div>
+    <div id="mindspace-actions-backdrop" aria-hidden="true" hidden></div>
     <dialog id="delete-confirmation" class="popup-panel popup-dialog" aria-labelledby="delete-confirmation-message">
         <form method="dialog">
             <p id="delete-confirmation-message">Are you sure you want to delete this MindSpace?</p>
