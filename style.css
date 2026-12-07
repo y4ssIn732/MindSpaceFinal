@@ -95,6 +95,47 @@ main{
     padding: 12px 0;
 }
 
+.mindspace-section{
+    flex: 0 0 100%;
+    min-width: 0;
+}
+
+.mindspace-section-toggle{
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.mindspace-section-toggle::after{
+    flex: 1 1 auto;
+    border-bottom: 2px solid currentColor;
+    content: "";
+}
+
+.mindspace-section-toggle[aria-expanded="false"] .function-icon{
+    transform: rotate(-90deg);
+}
+
+.mindspace-section-items{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+    padding-top: 12px;
+}
+
+.mindspace-section-items[hidden]{
+    display: none;
+}
+
 #add-button,
 #name-input{
     box-sizing: border-box;

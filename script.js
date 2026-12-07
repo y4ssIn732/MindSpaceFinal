@@ -60,6 +60,7 @@ let lastMindspaceActivityAt = 0;
 let modalPageScrollY = 0;
 const unlockedMindspaceKeys = new Map();
 const mindspaceDocumentStates = new Map();
+const collapsedMindspaceSections = new Set();
 const documentEncoder = new TextEncoder();
 
 function lockPageScrollForModal() {
@@ -446,14 +447,44 @@ function createMindspaceCard(mindspace) {
 
 function renderMindspaces() {
     const mindspaces = getMindspaces();
-    main.querySelectorAll(".mindspace-card").forEach((card) => card.remove());
-    const sortedMindspaces = mindspaces
-        .map((mindspace, index) => ({ mindspace, index }))
-        .sort((a, b) => Number(b.mindspace.favorite) - Number(a.mindspace.favorite) || a.index - b.index)
-        .map(({ mindspace }) => mindspace);
+    main.querySelectorAll(".mindspace-section").forEach((section) => section.remove());
+    const sections = [
+        { id: "favorites", label: "Favorites", mindspaces: mindspaces.filter((item) => item.favorite) },
+        { id: "private", label: "Private", mindspaces: mindspaces.filter((item) => !item.favorite && item.private) },
+        { id: "other", label: "Other", mindspaces: mindspaces.filter((item) => !item.favorite && !item.private) }
+    ];
 
-    sortedMindspaces.forEach((mindspace) => {
-        main.append(createMindspaceCard(mindspace));
+    sections.forEach(({ id, label, mindspaces: sectionMindspaces }) => {
+        if (sectionMindspaces.length === 0) return;
+
+        const section = document.createElement("section");
+        section.className = "mindspace-section";
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = "mindspace-section-toggle";
+        toggle.setAttribute("aria-expanded", String(!collapsedMindspaceSections.has(id)));
+        toggle.setAttribute("aria-controls", `mindspace-section-${id}`);
+        const heading = document.createElement("span");
+        heading.textContent = label;
+        const icon = document.createElement("i");
+        icon.className = "bi bi-chevron-down function-icon";
+        icon.setAttribute("aria-hidden", "true");
+        toggle.append(heading, icon);
+
+        const items = document.createElement("div");
+        items.id = `mindspace-section-${id}`;
+        items.className = "mindspace-section-items";
+        items.hidden = collapsedMindspaceSections.has(id);
+        sectionMindspaces.forEach((mindspace) => items.append(createMindspaceCard(mindspace)));
+        toggle.addEventListener("click", () => {
+            const collapsed = toggle.getAttribute("aria-expanded") === "true";
+            if (collapsed) collapsedMindspaceSections.add(id);
+            else collapsedMindspaceSections.delete(id);
+            toggle.setAttribute("aria-expanded", String(!collapsed));
+            items.hidden = collapsed;
+        });
+        section.append(toggle, items);
+        main.append(section);
     });
 
     if (mindspaceSearchToggle.getAttribute("aria-expanded") === "true") {
@@ -1852,6 +1883,7 @@ nameInput.addEventListener("keydown", (event) => {
                 favorite: false,
                 private: false
             });
+            collapsedMindspaceSections.delete("other");
         }
         saveMindspaces(mindspaces);
         renderMindspaces();
