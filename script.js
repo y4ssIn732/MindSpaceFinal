@@ -625,10 +625,13 @@ function renderRecentMindspaces() {
         documentUrl.searchParams.set("mindspaceId", mindspace.id);
         documentUrl.searchParams.delete("mindspace");
         link.href = documentUrl.toString();
-        link.textContent = mindspace.name;
+        const name = document.createElement("span");
+        name.textContent = mindspace.name;
+        link.append(name);
         item.append(link);
         recentMindspaceList.append(item);
     });
+    updateSidebarClipping();
 }
 
 function rememberOpenedMindspace(id) {
@@ -1482,6 +1485,7 @@ window.addEventListener("resize", () => {
     closeMindspaceActionMenus();
     updateNavigationLayout();
     updateMindspaceEditPlacement();
+    updateSidebarClipping();
 });
 
 mindspaceEditMenu.addEventListener("click", (event) => {
@@ -1877,24 +1881,94 @@ const mainNav = document.getElementById("main-nav");
 const sidebarResizeHandle = document.getElementById("sidebar-resize-handle");
 const pageLayout = document.querySelector(".page-layout");
 const sidebarResizeThreshold = 120;
+const sidebarClipRowSelector = ".sidebar-action-button, .sidebar-dropdown-toggle, a";
 let sidebarResizeState = null;
+let sidebarSnapbackTimer = null;
 let previousNavigationMode = null;
 
 function isWideNavigation() {
     return window.matchMedia("(min-width: 900px)").matches;
 }
 
+function getSidebarWidth() {
+    return Number.parseFloat(
+        getComputedStyle(pageLayout).getPropertyValue("--mindspace-sidebar-width")
+    );
+}
+
+function getRenderedSidebarWidth() {
+    if (!isWideNavigation()) return Number.parseFloat(getComputedStyle(mainNav).width);
+    return Number.parseFloat(getComputedStyle(pageLayout).gridTemplateColumns);
+}
+
+function updateSidebarClipping() {
+    const sidebarWidth = getSidebarWidth();
+    document.body.classList.toggle("sidebar-narrow", sidebarWidth < 219.5);
+
+    let mobileIconOffset = 0;
+    if (window.matchMedia("(max-width: 899px)").matches && sidebarWidth < 80) {
+        const row = document.getElementById("friends-add-button");
+        const icon = row.querySelector(".function-icon");
+        const rowStyle = getComputedStyle(row);
+        const leftPadding = Number.parseFloat(rowStyle.paddingLeft) || 0;
+        const renderedSidebarWidth = mainNav.getBoundingClientRect().width;
+        const targetRowWidth = row.clientWidth + sidebarWidth - renderedSidebarWidth;
+        const centerOffset = (targetRowWidth - icon.getBoundingClientRect().width) / 2 - leftPadding;
+        const progress = Math.max(0, Math.min(1, (80 - sidebarWidth) / 40));
+        mobileIconOffset = centerOffset * progress;
+    }
+    pageLayout.style.setProperty("--mindspace-mobile-icon-offset", `${mobileIconOffset}px`);
+
+    mainNav.querySelectorAll(sidebarClipRowSelector).forEach((row) => {
+        const textIsClipped = Array.from(row.children).some((child) =>
+            child.tagName === "SPAN" && child.scrollWidth > child.clientWidth + 1
+        );
+        row.classList.toggle("is-clipped", row.scrollWidth > row.clientWidth + 1 || textIsClipped);
+    });
+}
+
+mainNav.addEventListener("transitionend", (event) => {
+    if (
+        event.target === mainNav &&
+        event.propertyName === "width" &&
+        pageLayout.classList.contains("sidebar-snapback")
+    ) {
+        updateSidebarClipping();
+    }
+});
+
+function clearSidebarSnapback() {
+    if (sidebarSnapbackTimer !== null) {
+        window.clearTimeout(sidebarSnapbackTimer);
+        sidebarSnapbackTimer = null;
+    }
+    pageLayout.classList.remove("sidebar-snapback");
+}
+
 function finishSidebarResize(shouldCommit) {
     if (!sidebarResizeState) return;
 
     const { pointerId, startCollapsed, width } = sidebarResizeState;
+    const targetCollapsed = shouldCommit ? width < sidebarResizeThreshold : startCollapsed;
+    const targetWidth = targetCollapsed && !document.body.classList.contains("sidebar-settings-open")
+        ? 40
+        : 220;
+    const shouldAnimate = Math.abs(width - targetWidth) > 1;
     sidebarResizeState = null;
+
+    clearSidebarSnapback();
+    if (shouldAnimate) {
+        pageLayout.classList.add("sidebar-snapback");
+    }
+
     pageLayout.style.removeProperty("--mindspace-sidebar-width");
 
-    document.body.classList.toggle(
-        "sidebar-collapsed",
-        shouldCommit ? width < sidebarResizeThreshold : startCollapsed
-    );
+    document.body.classList.toggle("sidebar-collapsed", targetCollapsed);
+    updateSidebarClipping();
+
+    if (shouldAnimate) {
+        sidebarSnapbackTimer = window.setTimeout(clearSidebarSnapback, 220);
+    }
 
     if (sidebarResizeHandle.hasPointerCapture(pointerId)) {
         sidebarResizeHandle.releasePointerCapture(pointerId);
@@ -1904,9 +1978,12 @@ function finishSidebarResize(shouldCommit) {
 sidebarResizeHandle.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
 
+    const startWidth = pageLayout.classList.contains("sidebar-snapback")
+        ? getRenderedSidebarWidth()
+        : getSidebarWidth();
+    clearSidebarSnapback();
     event.preventDefault();
     const startCollapsed = document.body.classList.contains("sidebar-collapsed");
-    const startWidth = mainNav.getBoundingClientRect().width;
     sidebarResizeState = {
         pointerId: event.pointerId,
         startCollapsed,
@@ -1928,6 +2005,7 @@ sidebarResizeHandle.addEventListener("pointermove", (event) => {
     pageLayout.style.setProperty("--mindspace-sidebar-width", `${currentWidth}px`);
     document.body.classList.toggle("sidebar-collapsed", currentWidth < sidebarResizeThreshold);
     sidebarResizeState.width = currentWidth;
+    updateSidebarClipping();
 });
 
 sidebarResizeHandle.addEventListener("pointerup", (event) => {
@@ -1986,6 +2064,7 @@ function updateNavigationLayout() {
 
 updateNavigationLayout();
 updateMindspaceEditPlacement();
+updateSidebarClipping();
 
 sidebarSettingsToggle.addEventListener("click", openSidebarSettings);
 sidebarSettingsBack.addEventListener("click", () => closeSidebarSettings());
