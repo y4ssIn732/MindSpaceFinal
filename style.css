@@ -164,12 +164,12 @@ main{
     box-sizing: border-box;
     display: flex;
     flex: 0 1 auto;
-    align-items: center;
+    align-items: stretch;
     gap: 8px;
     min-height: var(--mindspace-card-height);
     width: fit-content;
     max-width: calc(100vw - 32px);
-    padding: 4px 8px 4px 14px;
+    padding: 4px 4px 4px 14px;
     border: 2px solid currentColor;
     border-radius: var(--mindspace-surface-radius);
     color: inherit;
@@ -198,7 +198,9 @@ main{
 
 .mindspace-actions{
     position: relative;
+    display: flex;
     flex: 0 0 auto;
+    align-self: stretch;
 }
 
 .mindspace-actions-toggle{
@@ -207,13 +209,17 @@ main{
     align-items: center;
     justify-content: center;
     width: 44px;
-    height: 44px;
+    height: auto;
     padding: 0;
     border: 0;
     border-radius: var(--mindspace-control-radius);
     background: transparent;
     color: inherit;
     cursor: pointer;
+}
+
+.mindspace-actions-toggle .function-icon{
+    transform: rotate(90deg);
 }
 
 .mindspace-actions-menu{
@@ -913,7 +919,6 @@ body.document-open .page-layout{
 
 .sidebar-primary-actions{
     display: grid;
-    gap: 4px;
 }
 
 .sidebar-settings-header{
@@ -1788,5 +1793,9 @@ body:not(.document-open) #mindspace-edit-nav-slot{
         flex: 0 1 100%;
         width: 100%;
         max-width: 100%;
+    }
+
+    .mindspace-actions-toggle .function-icon{
+        transform: none;
     }
 }
