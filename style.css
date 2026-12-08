@@ -1,5 +1,6 @@
 :root{
     --mindspace-viewport-height: 100vh;
+    --mindspace-page-top-padding: max(12px, env(safe-area-inset-top, 0px));
     --mindspace-sidebar-width: 220px;
     --mindspace-card-height: 60px;
     --mindspace-page-side-padding: max(12px, env(safe-area-inset-left, 0px));
@@ -35,7 +36,7 @@ body{
     background-color: var(--mindspace-page-background);
     color: var(--mindspace-page-foreground);
     padding:
-        max(12px, env(safe-area-inset-top, 0px))
+        var(--mindspace-page-top-padding)
         max(12px, env(safe-area-inset-right, 0px))
         max(12px, env(safe-area-inset-bottom, 0px))
         var(--mindspace-page-side-padding);
@@ -70,25 +71,6 @@ body.modal-open{
 :where(button, a, input, textarea, select, [tabindex]):focus,
 :where(button, a, input, textarea, select, [tabindex]):focus-visible{
     outline: none;
-}
-
-header{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    position: relative;
-    z-index: 1100;
-    padding-bottom: 12px;
-}
-
-header::after{
-    content: "";
-    position: absolute;
-    left: calc(50% - 50vw);
-    bottom: 0;
-    width: 100vw;
-    border-bottom: 2px solid currentColor;
 }
 
 main{
@@ -577,10 +559,6 @@ body:not(.document-open){
     overflow: hidden;
 }
 
-body:not(.document-open) header{
-    flex: 0 0 auto;
-}
-
 body:not(.document-open) .page-layout{
     flex: 1 1 0;
     grid-template-rows: minmax(0, 1fr);
@@ -753,7 +731,6 @@ body.document-open .document-editor{
 }
 
 .header-actions{
-    margin-left: auto;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -911,15 +888,17 @@ body.dark-mode .mindspace-private-icon{
 }
 
 #logo{
+    display: block;
+    width: fit-content;
     margin: 0;
     color: inherit;
     text-decoration: none;
     font-family: "Racing Sans One", sans-serif;
     font-weight: 400;
-    font-size: clamp(2rem, 5vw, 3.5rem);
+    font-size: clamp(1.65rem, 8vw, 2.1rem);
     line-height: 1;
     letter-spacing: 0.02em;
-    transform: translateY(-8px);
+    white-space: nowrap;
 }
 
 #logo-image-text{
@@ -989,9 +968,11 @@ body.document-open .page-layout{
     align-self: stretch;
     box-sizing: border-box;
     width: var(--mindspace-sidebar-width);
-    max-height: calc(var(--mindspace-viewport-height) - 48px);
+    min-height: var(--mindspace-viewport-height);
+    max-height: var(--mindspace-viewport-height);
     margin-left: calc(-1 * var(--mindspace-page-side-padding));
-    margin-top: -10px;
+    margin-top: calc(-1 * var(--mindspace-page-top-padding));
+    margin-bottom: 0;
     padding: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -1001,6 +982,19 @@ body.document-open .page-layout{
     background-color: var(--mindspace-surface-background);
     box-shadow: none;
     padding: 4px;
+}
+
+.sidebar-brand{
+    min-height: 57px;
+    padding: 10px 6px 0;
+}
+
+.sidebar-brand-divider{
+    margin: 12px -1px 8px;
+}
+
+body.sidebar-collapsed .sidebar-brand{
+    display: none;
 }
 
 .sidebar-primary-actions{
@@ -1539,10 +1533,6 @@ body.dark-mode #logo-image-text{
 }
 
 @media (max-width: 520px){
-    header{
-        flex-wrap: wrap;
-    }
-
     main .mindspace{
         flex: 0 0 100%;
         width: 100%;

@@ -686,6 +686,7 @@ function setMindspaceEditMode(mode) {
     main.classList.toggle("mindspace-editing", Boolean(mode));
     closeMindspaceEditMenu();
     updateMindspaceEditPlacement();
+    if (!mode) restoreSidebarAfterFunction();
 }
 
 function getRecentMindspaceIds() {
@@ -2060,19 +2061,7 @@ function updateSidebarClipping() {
     const sidebarWidth = getSidebarWidth();
     document.body.classList.toggle("sidebar-narrow", sidebarWidth < 219.5);
 
-    let mobileIconOffset = 0;
-    if (window.matchMedia("(max-width: 899px)").matches && sidebarWidth < 80) {
-        const row = document.getElementById("friends-add-button");
-        const icon = row.querySelector(".function-icon");
-        const rowStyle = getComputedStyle(row);
-        const leftPadding = Number.parseFloat(rowStyle.paddingLeft) || 0;
-        const renderedSidebarWidth = mainNav.getBoundingClientRect().width;
-        const targetRowWidth = row.clientWidth + sidebarWidth - renderedSidebarWidth;
-        const centerOffset = (targetRowWidth - icon.getBoundingClientRect().width) / 2 - leftPadding;
-        const progress = Math.max(0, Math.min(1, (80 - sidebarWidth) / 40));
-        mobileIconOffset = centerOffset * progress;
-    }
-    pageLayout.style.setProperty("--mindspace-mobile-icon-offset", `${mobileIconOffset}px`);
+    pageLayout.style.removeProperty("--mindspace-mobile-icon-offset");
 
     mainNav.querySelectorAll(sidebarClipRowSelector).forEach((row) => {
         const textIsClipped = Array.from(row.children).some((child) =>
@@ -2101,7 +2090,8 @@ function clearSidebarSnapback() {
 }
 
 function isSidebarFunctionOpen() {
-    return !sidebarSettingsPage.hidden ||
+    return Boolean(mindspaceEditMode) ||
+        !sidebarSettingsPage.hidden ||
         mindspaceSearchToggle.getAttribute("aria-expanded") === "true" ||
         mindspaceEditToggle.getAttribute("aria-expanded") === "true" ||
         recentMindspacesToggle.getAttribute("aria-expanded") === "true" ||

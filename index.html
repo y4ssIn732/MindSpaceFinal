@@ -13,29 +13,30 @@
     <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Racing+Sans+One&display=swap" rel="stylesheet">
 </head>
 <body>
-    <header>
-        <a id="logo" href="index.html" aria-label="Zur Startseite">Mind<span id="logo-image-text">Space</span>.</a>
-        <span id="mindspace-edit-status" class="visually-hidden" aria-live="polite"></span>
-        <div class="header-actions">
-            <div class="mindspace-edit-wrapper">
-                <button id="mindspace-edit-toggle" class="sidebar-dropdown-toggle" type="button" aria-label="MindSpaces bearbeiten" aria-expanded="false" aria-controls="mindspace-edit-menu">
-                    <span id="mindspace-edit-label" hidden>Done Editing</span>
-                    <span id="mindspace-edit-nav-label">Edit</span>
-                    <i id="mindspace-edit-dropdown-icon" class="bi bi-chevron-down function-icon sidebar-dropdown-icon" aria-hidden="true"></i>
-                    <i id="mindspace-edit-icon" class="bi bi-pencil-square function-icon" aria-hidden="true"></i>
-                </button>
-                <div id="mindspace-edit-menu" class="popup-panel sidebar-dropdown-menu" hidden>
-                    <button type="button" data-edit-mode="favorite">Favorite <i class="bi bi-star function-icon"></i></button>
-                    <button type="button" data-edit-mode="private">Private <i class="bi bi-eye-slash function-icon"></i></button>
-                    <button type="button" data-edit-mode="rename">Rename <i class="bi bi-pencil function-icon"></i></button>
-                    <button type="button" data-edit-mode="delete">Delete <i class="bi bi-trash function-icon" aria-hidden="true"></i></button>
-                </div>
-            </div>
-        </div>
-    </header>
     <div class="page-layout">
         <nav id="main-nav" class="popup-panel" aria-label="Hauptnavigation">
             <span id="sidebar-resize-handle" aria-hidden="true"></span>
+            <div class="sidebar-brand">
+                <a id="logo" href="index.html" aria-label="Zur Startseite">Mind<span id="logo-image-text">Space</span>.</a>
+                <span id="mindspace-edit-status" class="visually-hidden" aria-live="polite"></span>
+                <div class="header-actions">
+                    <div class="mindspace-edit-wrapper">
+                        <button id="mindspace-edit-toggle" class="sidebar-dropdown-toggle" type="button" aria-label="MindSpaces bearbeiten" aria-expanded="false" aria-controls="mindspace-edit-menu">
+                            <span id="mindspace-edit-label" hidden>Done Editing</span>
+                            <span id="mindspace-edit-nav-label">Edit</span>
+                            <i id="mindspace-edit-dropdown-icon" class="bi bi-chevron-down function-icon sidebar-dropdown-icon" aria-hidden="true"></i>
+                            <i id="mindspace-edit-icon" class="bi bi-pencil-square function-icon" aria-hidden="true"></i>
+                        </button>
+                        <div id="mindspace-edit-menu" class="popup-panel sidebar-dropdown-menu" hidden>
+                            <button type="button" data-edit-mode="favorite">Favorite <i class="bi bi-star function-icon"></i></button>
+                            <button type="button" data-edit-mode="private">Private <i class="bi bi-eye-slash function-icon"></i></button>
+                            <button type="button" data-edit-mode="rename">Rename <i class="bi bi-pencil function-icon"></i></button>
+                            <button type="button" data-edit-mode="delete">Delete <i class="bi bi-trash function-icon" aria-hidden="true"></i></button>
+                        </div>
+                    </div>
+                </div>
+                <div class="sidebar-divider sidebar-brand-divider" aria-hidden="true"></div>
+            </div>
             <div id="main-navigation-page">
                 <div class="sidebar-primary-actions">
                     <div id="mindspace-search-wrapper" role="search">
