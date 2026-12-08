@@ -444,7 +444,7 @@ function createMindspaceCard(mindspace) {
     const menuActions = [
         {
             action: "favorite",
-            label: mindspace.favorite ? "Remove from favorites" : "Add to favorites",
+            label: mindspace.favorite ? "Remove icon" : "Add icon",
             icon: mindspace.favorite ? "bi-star-fill" : "bi-star"
         },
         {
@@ -2035,7 +2035,7 @@ themeToggle.addEventListener("click", () => {
 const mainNav = document.getElementById("main-nav");
 const sidebarResizeHandle = document.getElementById("sidebar-resize-handle");
 const pageLayout = document.querySelector(".page-layout");
-const sidebarResizeThreshold = 120;
+const sidebarResizeThreshold = 40;
 const sidebarClipRowSelector = ".sidebar-action-button, .sidebar-dropdown-toggle, a";
 let sidebarResizeState = null;
 let sidebarSnapbackTimer = null;
@@ -2124,7 +2124,7 @@ function finishSidebarResize(shouldCommit) {
     if (!sidebarResizeState) return;
 
     const { pointerId, startCollapsed, width } = sidebarResizeState;
-    const targetCollapsed = shouldCommit ? width < sidebarResizeThreshold : startCollapsed;
+    const targetCollapsed = shouldCommit ? width <= sidebarResizeThreshold : startCollapsed;
     const targetWidth = targetCollapsed && !document.body.classList.contains("sidebar-settings-open")
         ? 40
         : 220;
@@ -2178,7 +2178,7 @@ sidebarResizeHandle.addEventListener("pointermove", (event) => {
     );
 
     pageLayout.style.setProperty("--mindspace-sidebar-width", `${currentWidth}px`);
-    document.body.classList.toggle("sidebar-collapsed", currentWidth < sidebarResizeThreshold);
+    document.body.classList.toggle("sidebar-collapsed", currentWidth <= sidebarResizeThreshold);
     sidebarResizeState.width = currentWidth;
     updateSidebarClipping();
 });
