@@ -1983,6 +1983,7 @@ function dismissEscapeModes(restoreFocus = false) {
     if (restoreFocus && wasSearchOpen) mindspaceSearchToggle.focus();
     if (restoreFocus && wasBackupOpen) mindspaceBackupToggle.focus();
     if (restoreFocus && wasSettingsOpen) sidebarSettingsToggle.focus();
+    restoreSidebarAfterFunction();
 }
 
 nameInput.addEventListener("input", updateMindspaceInputWidth);
@@ -2038,6 +2039,7 @@ const sidebarClipRowSelector = ".sidebar-action-button, .sidebar-dropdown-toggle
 let sidebarResizeState = null;
 let sidebarSnapbackTimer = null;
 let previousNavigationMode = null;
+let sidebarExpandedForFunction = false;
 
 function isWideNavigation() {
     return window.matchMedia("(min-width: 900px)").matches;
@@ -2096,6 +2098,36 @@ function clearSidebarSnapback() {
         sidebarSnapbackTimer = null;
     }
     pageLayout.classList.remove("sidebar-snapback");
+}
+
+function isSidebarFunctionOpen() {
+    return !sidebarSettingsPage.hidden ||
+        mindspaceSearchToggle.getAttribute("aria-expanded") === "true" ||
+        mindspaceEditToggle.getAttribute("aria-expanded") === "true" ||
+        recentMindspacesToggle.getAttribute("aria-expanded") === "true" ||
+        mindspaceBackupToggle.getAttribute("aria-expanded") === "true";
+}
+
+function restoreSidebarAfterFunction() {
+    if (!sidebarExpandedForFunction || isSidebarFunctionOpen()) return;
+
+    sidebarExpandedForFunction = false;
+    clearSidebarSnapback();
+    pageLayout.classList.add("sidebar-snapback");
+    document.body.classList.add("sidebar-collapsed");
+    updateSidebarClipping();
+    sidebarSnapbackTimer = window.setTimeout(clearSidebarSnapback, 220);
+}
+
+function expandSidebarForAction() {
+    if (!document.body.classList.contains("sidebar-collapsed")) return;
+
+    sidebarExpandedForFunction = true;
+    clearSidebarSnapback();
+    pageLayout.classList.add("sidebar-snapback");
+    document.body.classList.remove("sidebar-collapsed");
+    updateSidebarClipping();
+    sidebarSnapbackTimer = window.setTimeout(clearSidebarSnapback, 220);
 }
 
 function finishSidebarResize(shouldCommit) {
@@ -2219,8 +2251,18 @@ updateNavigationLayout();
 updateMindspaceEditPlacement();
 updateSidebarClipping();
 
+mainNav.addEventListener("click", (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest("button, a")) {
+        expandSidebarForAction();
+    }
+}, true);
+
 sidebarSettingsToggle.addEventListener("click", openSidebarSettings);
-sidebarSettingsBack.addEventListener("click", () => closeSidebarSettings());
+sidebarSettingsBack.addEventListener("click", () => {
+    closeSidebarSettings();
+    restoreSidebarAfterFunction();
+});
 
 recentMindspacesToggle.addEventListener("click", () => {
     const isOpen = recentMindspacesToggle.getAttribute("aria-expanded") === "true";
@@ -2320,6 +2362,10 @@ document.addEventListener("click", (event) => {
     if (!occurredWithin("#recent-mindspaces")) {
         setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, false);
     }
+    if (!sidebarSettingsPage.hidden &&
+        !occurredWithin("#sidebar-settings-page, #sidebar-settings-toggle")) {
+        closeSidebarSettings(false);
+    }
 
     if (mindspaceEditMode &&
         !occurredWithin(".mindspace-edit-wrapper, .mindspace, .document-title-input, #delete-confirmation, #private-password-dialog")) {
@@ -2329,6 +2375,7 @@ document.addEventListener("click", (event) => {
         resetMindspaceInput();
         if (mindspaceEditMode) setMindspaceEditMode(null);
     }
+    restoreSidebarAfterFunction();
 });
 
 document.addEventListener("keydown", (event) => {

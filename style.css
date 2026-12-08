@@ -67,6 +67,11 @@ body.modal-open{
     -webkit-tap-highlight-color: transparent;
 }
 
+:where(button, a, input, textarea, select, [tabindex]):focus,
+:where(button, a, input, textarea, select, [tabindex]):focus-visible{
+    outline: none;
+}
+
 header{
     display: flex;
     align-items: center;
@@ -506,10 +511,6 @@ body.dark-mode #delete-confirmation button[value="yes"] span{
     color: #ff6b6b;
 }
 
-#private-password-dialog .delete-confirmation-actions button:focus-visible{
-    background-color: var(--mindspace-hover-background);
-}
-
 #delete-confirmation .delete-confirmation-actions button:focus{
     background-color: transparent;
     outline: none;
@@ -839,10 +840,6 @@ body.dark-mode #mindspace-edit-toggle.is-editing{
     display: none;
 }
 
-#mindspace-edit-menu button:focus-visible{
-    background-color: var(--mindspace-hover-background);
-}
-
 @media (hover: hover){
     #mindspace-edit-menu button:hover{
         background-color: var(--mindspace-hover-background);
@@ -991,7 +988,7 @@ body.document-open .page-layout{
     z-index: 1101;
     align-self: stretch;
     box-sizing: border-box;
-    width: auto;
+    width: var(--mindspace-sidebar-width);
     max-height: calc(var(--mindspace-viewport-height) - 48px);
     margin-left: calc(-1 * var(--mindspace-page-side-padding));
     margin-top: -10px;
@@ -1318,14 +1315,29 @@ body.sidebar-narrow #main-nav a.is-clipped > span{
     padding: 0 10px;
 }
 
-#main-nav a:focus-visible{
-    background-color: var(--mindspace-hover-background);
-}
-
 @media (hover: hover){
     #main-nav a:hover,
     #main-nav #mindspace-edit-nav-slot #mindspace-edit-toggle:hover,
     #main-nav #recent-mindspaces-toggle:hover{
+        background-color: var(--mindspace-hover-background);
+    }
+}
+
+@media (pointer: coarse){
+    .mindspace-actions-toggle:active,
+    .mindspace-actions-menu button:active,
+    #favorite-icon-options button:active,
+    .delete-confirmation-actions button:active,
+    #mindspace-edit-menu button:active,
+    .sidebar-action-button:active,
+    #mindspace-search-clear:active,
+    #mindspace-search-results .mindspace:active,
+    #sidebar-settings-back:active,
+    #mindspace-backup-menu button:active,
+    .document-toolbar-button:active,
+    #main-nav a:active,
+    #main-nav #mindspace-edit-nav-slot #mindspace-edit-toggle:active,
+    #main-nav #recent-mindspaces-toggle:active{
         background-color: var(--mindspace-hover-background);
     }
 }
@@ -1681,7 +1693,8 @@ body.dark-mode #logo-image-text{
 }
 
 body.sidebar-collapsed #main-nav{
-    overflow: visible;
+    overflow-x: hidden;
+    overflow-y: auto;
 }
 
 body.sidebar-collapsed #main-nav .sidebar-dropdown-toggle{
@@ -1783,29 +1796,13 @@ body.sidebar-collapsed #main-nav #mindspace-backup-wrapper{
 body.sidebar-collapsed #main-nav #mindspace-edit-menu,
 body.sidebar-collapsed #main-nav #recent-mindspaces-menu,
 body.sidebar-collapsed #main-nav #mindspace-backup-menu{
-    position: absolute;
-    top: 0;
-    left: calc(100% + 8px);
-    z-index: 1002;
-    width: 190px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: var(--mindspace-surface-radius);
-    background-color: transparent;
-    box-shadow: none;
+    position: static;
+    width: 100%;
 }
 
 body.sidebar-collapsed #main-nav #mindspace-search-wrapper.is-open{
-    position: absolute;
-    top: 0;
-    left: calc(100% + 8px);
-    z-index: 1002;
-    width: min(280px, calc(100vw - 80px));
-    padding: 12px;
-    border: 1px solid rgba(128, 128, 128, 0.35);
-    border-radius: var(--mindspace-surface-radius);
-    background-color: var(--mindspace-surface-background);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    position: relative;
+    width: 100%;
 }
 
 body.sidebar-collapsed #main-nav #mindspace-search-panel{
@@ -1823,10 +1820,10 @@ body.sidebar-collapsed #main-nav #mindspace-edit-menu.is-open,
 body.sidebar-collapsed #main-nav #recent-mindspaces-menu.is-open,
 body.sidebar-collapsed #main-nav #mindspace-backup-menu.is-open{
     max-height: 220px;
-    padding: 8px;
-    border: 2px solid currentColor;
-    background-color: var(--mindspace-surface-background);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+    padding-top: 4px;
+    border: 0;
+    background-color: transparent;
+    box-shadow: none;
 }
 
 body.sidebar-collapsed #main-nav #mindspace-search-panel.is-open{
