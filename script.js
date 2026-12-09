@@ -53,6 +53,12 @@ const mindspacesStorageKey = "mindspaces";
 const mindspaceIdleLockDelay = 60 * 1000;
 const sidebarDropdownAnimationDuration = 220;
 const sidebarDropdownCloseTimers = new WeakMap();
+const motionMicroDuration = 120;
+const motionStandardDuration = 180;
+const motionNavigationDuration = 240;
+const reducedMindspaceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const closingDialogs = new WeakSet();
+const mindspaceActionCloseTimers = new WeakMap();
 const mindspaceEditToggle = document.getElementById("mindspace-edit-toggle");
 const mindspaceEditLabel = document.getElementById("mindspace-edit-label");
 const mindspaceEditIcon = document.getElementById("mindspace-edit-icon");
@@ -117,6 +123,7 @@ function updateModalViewport() {
 }
 
 function showMindspaceModal(dialog) {
+    closingDialogs.delete(dialog);
     lockPageScrollForModal();
     try {
         dialog.showModal();
@@ -125,7 +132,51 @@ function showMindspaceModal(dialog) {
         throw error;
     }
     updateModalViewport();
+    if (reducedMindspaceMotion.matches) {
+        dialog.classList.add("is-open");
+    } else {
+        window.requestAnimationFrame(() => {
+            if (dialog.open && !closingDialogs.has(dialog)) dialog.classList.add("is-open");
+        });
+    }
 }
+
+async function closeMindspaceModal(dialog, returnValue) {
+    if (!dialog.open || closingDialogs.has(dialog)) return;
+
+    closingDialogs.add(dialog);
+    dialog.classList.remove("is-open");
+    if (!reducedMindspaceMotion.matches) {
+        await new Promise((resolve) => window.setTimeout(resolve, motionStandardDuration));
+    }
+    dialog.close(returnValue);
+    closingDialogs.delete(dialog);
+}
+
+function getMotionAnimation(element, frames, duration, options = {}) {
+    if (reducedMindspaceMotion.matches) return Promise.resolve();
+    const animation = element.animate(frames, {
+        duration,
+        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+        ...options
+    });
+    return animation.finished.catch(() => undefined);
+}
+
+[deleteConfirmation, backupConfirmation, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
+    dialog.addEventListener("cancel", (event) => {
+        event.preventDefault();
+        closeMindspaceModal(dialog, dialog === privatePasswordDialog || dialog === favoriteIconDialog ? "cancel" : "no");
+    });
+});
+
+[deleteConfirmation, backupConfirmation, favoriteIconDialog].forEach((dialog) => {
+    dialog.addEventListener("submit", (event) => {
+        if (!(event.target instanceof HTMLFormElement) || event.target.method !== "dialog") return;
+        event.preventDefault();
+        closeMindspaceModal(dialog, event.submitter ? event.submitter.value : "cancel");
+    });
+});
 
 function getMindspaces() {
     const storedMindspaces = localStorage.getItem(mindspacesStorageKey);
@@ -477,8 +528,6 @@ function createMindspaceCard(mindspace) {
     return card;
 }
 
-const reducedMindspaceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
-
 function updateMindspaceNameAnimations() {
     main.querySelectorAll(".mindspace-name").forEach((viewport) => {
         const track = viewport.querySelector(".mindspace-name-track");
@@ -511,6 +560,72 @@ new ResizeObserver(updateMindspaceNameAnimations).observe(main);
 reducedMindspaceMotion.addEventListener("change", updateMindspaceNameAnimations);
 document.fonts.ready.then(updateMindspaceNameAnimations);
 
+function captureMindspaceCardPositions() {
+    return new Map(Array.from(main.querySelectorAll(".mindspace-card")).map((card) => {
+        const link = card.querySelector(".mindspace");
+        return [link.dataset.mindspaceId, card.getBoundingClientRect()];
+    }));
+}
+
+async function renderMindspacesWithMotion(changedMindspaceId, { removed = false } = {}) {
+    const previousPositions = captureMindspaceCardPositions();
+    const changedCard = Array.from(main.querySelectorAll(".mindspace-card")).find((card) =>
+        card.querySelector(".mindspace").dataset.mindspaceId === changedMindspaceId
+    );
+
+    if (removed && changedCard && !reducedMindspaceMotion.matches) {
+        await getMotionAnimation(changedCard, [
+            { opacity: 1, transform: "scale(1)" },
+            { opacity: 0, transform: "scale(0.96)" }
+        ], motionStandardDuration);
+    }
+
+    renderMindspaces();
+    Array.from(main.querySelectorAll(".mindspace-card")).forEach((card) => {
+        const id = card.querySelector(".mindspace").dataset.mindspaceId;
+        const previous = previousPositions.get(id);
+        const next = card.getBoundingClientRect();
+        if (previous && !reducedMindspaceMotion.matches) {
+            const deltaX = previous.left - next.left;
+            const deltaY = previous.top - next.top;
+            if (Math.abs(deltaX) > 1 || Math.abs(deltaY) > 1) {
+                getMotionAnimation(card, [
+                    { transform: `translate(${deltaX}px, ${deltaY}px)` },
+                    { transform: "translate(0, 0)" }
+                ], motionNavigationDuration);
+            }
+        } else if (id === changedMindspaceId && !removed) {
+            getMotionAnimation(card, [
+                { opacity: 0, transform: "translateY(6px)" },
+                { opacity: 1, transform: "translateY(0)" }
+            ], motionStandardDuration);
+        }
+    });
+}
+
+async function setMindspaceSectionOpen(toggle, items, isOpen) {
+    toggle.setAttribute("aria-expanded", String(isOpen));
+
+    if (isOpen) {
+        items.hidden = false;
+        const targetHeight = items.scrollHeight;
+        await getMotionAnimation(items, [
+            { height: "0px", opacity: 0, transform: "translateY(-4px)" },
+            { height: `${targetHeight}px`, opacity: 1, transform: "translateY(0)" }
+        ], motionStandardDuration);
+        updateMindspaceNameAnimations();
+        return;
+    }
+
+    if (!items.hidden) {
+        await getMotionAnimation(items, [
+            { height: `${items.getBoundingClientRect().height}px`, opacity: 1, transform: "translateY(0)" },
+            { height: "0px", opacity: 0, transform: "translateY(-4px)" }
+        ], motionStandardDuration);
+    }
+    if (toggle.getAttribute("aria-expanded") === "false") items.hidden = true;
+}
+
 function renderMindspaces() {
     const mindspaces = getMindspaces();
     main.querySelectorAll(".mindspace-section").forEach((section) => section.remove());
@@ -542,13 +657,11 @@ function renderMindspaces() {
         items.className = "mindspace-section-items";
         items.hidden = collapsedMindspaceSections.has(id);
         sectionMindspaces.forEach((mindspace) => items.append(createMindspaceCard(mindspace)));
-        toggle.addEventListener("click", () => {
+        toggle.addEventListener("click", async () => {
             const collapsed = toggle.getAttribute("aria-expanded") === "true";
             if (collapsed) collapsedMindspaceSections.add(id);
             else collapsedMindspaceSections.delete(id);
-            toggle.setAttribute("aria-expanded", String(!collapsed));
-            items.hidden = collapsed;
-            if (!collapsed) updateMindspaceNameAnimations();
+            await setMindspaceSectionOpen(toggle, items, !collapsed);
         });
         section.append(toggle, items);
         main.append(section);
@@ -596,11 +709,25 @@ function closeMindspaceActionMenus() {
     main.querySelectorAll(".mindspace-actions-toggle[aria-expanded='true']").forEach((toggle) => {
         toggle.setAttribute("aria-expanded", "false");
         const menu = toggle.nextElementSibling;
-        menu.hidden = true;
-        menu.style.removeProperty("left");
-        menu.style.removeProperty("top");
+        menu.classList.remove("is-open");
+        const activeTimer = mindspaceActionCloseTimers.get(menu);
+        if (activeTimer !== undefined) window.clearTimeout(activeTimer);
+        const closeTimer = window.setTimeout(() => {
+            if (toggle.getAttribute("aria-expanded") === "false") {
+                menu.hidden = true;
+                menu.style.removeProperty("left");
+                menu.style.removeProperty("top");
+            }
+            mindspaceActionCloseTimers.delete(menu);
+        }, reducedMindspaceMotion.matches ? 0 : motionStandardDuration);
+        mindspaceActionCloseTimers.set(menu, closeTimer);
     });
-    mindspaceActionsBackdrop.hidden = true;
+    mindspaceActionsBackdrop.classList.remove("is-open");
+    window.setTimeout(() => {
+        if (!mindspaceActionsBackdrop.classList.contains("is-open")) {
+            mindspaceActionsBackdrop.hidden = true;
+        }
+    }, reducedMindspaceMotion.matches ? 0 : motionMicroDuration);
 }
 
 mindspaceActionsBackdrop.addEventListener("click", (event) => {
@@ -615,14 +742,49 @@ function closeMindspaceSearch() {
     setSidebarDropdownOpen(mindspaceSearchToggle, mindspaceSearchPanel, false);
 }
 
-function closeSidebarSettings(restoreFocus = true) {
-    if (sidebarSettingsPage.hidden) return;
+let sidebarPageTarget = "navigation";
+let sidebarPageTransition = Promise.resolve();
 
-    document.body.classList.remove("sidebar-settings-open");
-    sidebarSettingsPage.hidden = true;
-    mainNavigationPage.hidden = false;
-    sidebarSettingsToggle.setAttribute("aria-expanded", "false");
-    if (restoreFocus) sidebarSettingsToggle.focus();
+function queueSidebarPageTransition(target, restoreFocus) {
+    sidebarPageTarget = target;
+    sidebarPageTransition = sidebarPageTransition.then(async () => {
+        if (sidebarPageTarget !== target) return;
+
+        const showSettings = target === "settings";
+        const outgoing = showSettings ? mainNavigationPage : sidebarSettingsPage;
+        const incoming = showSettings ? sidebarSettingsPage : mainNavigationPage;
+        if (incoming.hidden === false && outgoing.hidden === true) return;
+
+        if (showSettings) document.body.classList.add("sidebar-settings-open");
+        if (outgoing.hidden === false) {
+            await getMotionAnimation(outgoing, [
+                { opacity: 1, transform: "translateX(0)" },
+                { opacity: 0, transform: `translateX(${showSettings ? "-10px" : "10px"})` }
+            ], motionMicroDuration);
+            outgoing.hidden = true;
+        }
+
+        if (sidebarPageTarget !== target) return;
+        incoming.hidden = false;
+        await getMotionAnimation(incoming, [
+            { opacity: 0, transform: `translateX(${showSettings ? "10px" : "-10px"})` },
+            { opacity: 1, transform: "translateX(0)" }
+        ], motionMicroDuration);
+
+        sidebarSettingsToggle.setAttribute("aria-expanded", String(showSettings));
+        if (!showSettings) document.body.classList.remove("sidebar-settings-open");
+        if (showSettings) sidebarSettingsBack.focus();
+        else {
+            if (restoreFocus) sidebarSettingsToggle.focus();
+            restoreSidebarAfterFunction();
+        }
+    });
+    return sidebarPageTransition;
+}
+
+function closeSidebarSettings(restoreFocus = true) {
+    if (sidebarSettingsPage.hidden && sidebarPageTarget === "navigation") return;
+    queueSidebarPageTransition("navigation", restoreFocus);
 }
 
 function openSidebarSettings() {
@@ -631,11 +793,7 @@ function openSidebarSettings() {
     closeMindspaceEditMenu();
     setSidebarDropdownOpen(mindspaceBackupToggle, mindspaceBackupMenu, false);
     setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, false);
-    document.body.classList.add("sidebar-settings-open");
-    mainNavigationPage.hidden = true;
-    sidebarSettingsPage.hidden = false;
-    sidebarSettingsToggle.setAttribute("aria-expanded", "true");
-    sidebarSettingsBack.focus();
+    queueSidebarPageTransition("settings", false);
 }
 
 function updateMindspaceEditPlacement() {
@@ -738,6 +896,7 @@ function rememberOpenedMindspace(id) {
     const ids = getRecentMindspaceIds().filter((recentId) => recentId !== id);
     ids.unshift(id);
     localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids.slice(0, 3)));
+    renderRecentMindspaces();
 }
 
 function removeMindspaceIdFromRecentIds(id) {
@@ -1193,7 +1352,11 @@ async function lockOpenedMindspace(mindspaceId) {
 
 privatePasswordForm.addEventListener("submit", async (event) => {
     const submitter = event.submitter;
-    if (submitter && submitter.value === "cancel") return;
+    if (submitter && submitter.value === "cancel") {
+        event.preventDefault();
+        closeMindspaceModal(privatePasswordDialog, "cancel");
+        return;
+    }
 
     const password = privatePasswordInput.value;
     event.preventDefault();
@@ -1229,7 +1392,7 @@ privatePasswordForm.addEventListener("submit", async (event) => {
 
     privatePasswordSlots.forEach((slot) => slot.classList.add("is-valid"));
     await new Promise((resolve) => window.setTimeout(resolve, 650));
-    if (privatePasswordDialog.open) privatePasswordDialog.close("confirm");
+    if (privatePasswordDialog.open) await closeMindspaceModal(privatePasswordDialog, "confirm");
 });
 
 privatePasswordInput.addEventListener("input", () => {
@@ -1362,6 +1525,92 @@ function showLockedMindspaceDocument(mindspace) {
     main.replaceChildren(title, encryptedText);
     mindspaceEditWrapper.hidden = true;
     document.title = `${mindspace.name} - MindSpace`;
+}
+
+let routeTransitionInProgress = false;
+
+async function transitionMainView(renderView) {
+    if (routeTransitionInProgress) return;
+
+    routeTransitionInProgress = true;
+    try {
+        await getMotionAnimation(main, [
+            { opacity: 1, transform: "translateY(0)" },
+            { opacity: 0, transform: "translateY(-6px)" }
+        ], motionMicroDuration);
+        renderView();
+        await getMotionAnimation(main, [
+            { opacity: 0, transform: "translateY(6px)" },
+            { opacity: 1, transform: "translateY(0)" }
+        ], motionStandardDuration);
+    } finally {
+        routeTransitionInProgress = false;
+    }
+}
+
+function showMindspaceHome() {
+    mindspaceId = null;
+    document.body.classList.remove("document-open");
+    main.classList.remove("document-view");
+    main.replaceChildren(addControl);
+    renderMindspaces();
+    document.title = "MindSpace";
+}
+
+async function navigateToHome({ updateHistory = true } = {}) {
+    if (mindspaceId === null || routeTransitionInProgress) return;
+
+    const leavingMindspaceId = mindspaceId;
+    if (leavingMindspaceId !== null) await flushMindspaceDocumentSave(leavingMindspaceId);
+    clearMindspaceIdleTimer();
+    mindspaceDocumentStates.delete(leavingMindspaceId);
+    unlockedMindspaceKeys.delete(leavingMindspaceId);
+    setMindspaceEditMode(null);
+    await transitionMainView(() => {
+        showMindspaceHome();
+        if (updateHistory) {
+            const homeUrl = new URL(window.location.href);
+            homeUrl.searchParams.delete("mindspaceId");
+            homeUrl.searchParams.delete("mindspace");
+            window.history.pushState({}, "", homeUrl);
+        }
+    });
+}
+
+async function navigateToMindspace(id, { updateHistory = true } = {}) {
+    if (routeTransitionInProgress || (id === mindspaceId && document.body.classList.contains("document-open"))) return;
+
+    const mindspace = getMindspaces().find((item) => item.id === id);
+    if (!mindspace) return;
+    if (mindspaceId !== null) await flushMindspaceDocumentSave(mindspaceId);
+
+    const previousMindspaceId = mindspaceId;
+    let content = mindspace.content || "";
+    if (mindspace.private) {
+        const unlocked = await promptToUnlockMindspace(mindspace);
+        if (!unlocked) return;
+        unlockedMindspaceKeys.set(mindspace.id, unlocked.key);
+        content = unlocked.content;
+    }
+
+    clearMindspaceIdleTimer();
+    if (previousMindspaceId !== null && previousMindspaceId !== mindspace.id) {
+        mindspaceDocumentStates.delete(previousMindspaceId);
+        unlockedMindspaceKeys.delete(previousMindspaceId);
+    }
+    mindspaceId = mindspace.id;
+    rememberOpenedMindspace(mindspace.id);
+    await transitionMainView(() => {
+        showMindspaceDocument(mindspace, content);
+        mindspaceEditWrapper.hidden = false;
+        if (updateHistory) {
+            const documentUrl = new URL(window.location.href);
+            documentUrl.searchParams.set("mindspaceId", mindspace.id);
+            documentUrl.searchParams.delete("mindspace");
+            window.history.pushState({}, "", documentUrl);
+        }
+    });
+    if (mindspace.private) startMindspaceIdleTimer(mindspace.id);
 }
 
 function animateMindspaceTextTransition(mindspace, fromContent, toContent, direction) {
@@ -1629,7 +1878,7 @@ function startInlineRename(link, mindspace) {
 
             renamingMindspaceId = null;
             renamingLink = null;
-            renderMindspaces();
+            renderMindspacesWithMotion(selectedMindspace ? selectedMindspace.id : null);
             setMindspaceEditMode(null);
         } else if (event.key === "Escape") {
             event.preventDefault();
@@ -1681,7 +1930,7 @@ async function handleOpenedMindspaceEdit(mode) {
         saveMindspaces(mindspaces);
         removeMindspaceIdFromRecentIds(mindspace.id);
         clearMindspaceIdleTimer();
-        window.location.href = "index.html";
+        await navigateToHome();
     } else if (mode === "rename") {
         startOpenedMindspaceRename(mindspace);
     }
@@ -1770,9 +2019,9 @@ favoriteIconOptions.addEventListener("click", (event) => {
         }
         mindspace.favoriteIcon = button.dataset.favoriteIcon;
         saveMindspaces(mindspaces);
-        renderMindspaces();
+        renderMindspacesWithMotion(mindspace.id);
         renderRecentMindspaces();
-        favoriteIconDialog.close();
+        closeMindspaceModal(favoriteIconDialog, "cancel");
     } catch (error) {
         console.error("Could not update the favorite icon.", error);
         favoriteIconError.textContent = "Could not update the icon. Please try again.";
@@ -1816,7 +2065,7 @@ async function applyMindspaceCardAction(action, mindspaceId, link) {
     }
 
     saveMindspaces(mindspaces);
-    renderMindspaces();
+    await renderMindspacesWithMotion(mindspaceId, { removed: action === "delete" });
     renderRecentMindspaces();
 }
 
@@ -1831,7 +2080,18 @@ main.addEventListener("click", async (event) => {
             const menu = actionsToggle.nextElementSibling;
             actionsToggle.setAttribute("aria-expanded", "true");
             menu.hidden = false;
+            const closeTimer = mindspaceActionCloseTimers.get(menu);
+            if (closeTimer !== undefined) {
+                window.clearTimeout(closeTimer);
+                mindspaceActionCloseTimers.delete(menu);
+            }
             mindspaceActionsBackdrop.hidden = false;
+            window.requestAnimationFrame(() => {
+                if (actionsToggle.getAttribute("aria-expanded") === "true") {
+                    menu.classList.add("is-open");
+                    mindspaceActionsBackdrop.classList.add("is-open");
+                }
+            });
 
             const buttonRect = actionsToggle.getBoundingClientRect();
             const menuRect = menu.getBoundingClientRect();
@@ -1909,7 +2169,11 @@ main.addEventListener("click", async (event) => {
     const selectedMindspace = mindspaces.find((mindspace) => mindspace.id === link.dataset.mindspaceId);
     if (!selectedMindspace) return;
 
-    if (!mindspaceEditMode) return;
+    if (!mindspaceEditMode) {
+        event.preventDefault();
+        await navigateToMindspace(selectedMindspace.id);
+        return;
+    }
     event.preventDefault();
     if ((mindspaceEditMode === "rename" || mindspaceEditMode === "delete") &&
         !(await verifyMindspacePassword(selectedMindspace))) return;
@@ -1932,7 +2196,7 @@ main.addEventListener("click", async (event) => {
     if (mindspaceEditMode === "favorite" || mindspaceEditMode === "private") {
         setMindspaceEditMode(null);
     }
-    renderMindspaces();
+    await renderMindspacesWithMotion(selectedMindspace.id, { removed: mindspaceEditMode === "delete" });
     renderRecentMindspaces();
 });
 
@@ -1996,20 +2260,23 @@ nameInput.addEventListener("keydown", (event) => {
         if (!name && !isRenaming) return;
 
         const mindspaces = getMindspaces();
+        let changedMindspaceId = renamingMindspaceId;
         if (isRenaming) {
             const selectedMindspace = mindspaces.find((mindspace) => mindspace.id === renamingMindspaceId);
             if (selectedMindspace && name) selectedMindspace.name = name;
         } else {
-            mindspaces.push({
+            const newMindspace = {
                 id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
                 name,
                 favorite: false,
                 private: false
-            });
+            };
+            mindspaces.push(newMindspace);
+            changedMindspaceId = newMindspace.id;
             collapsedMindspaceSections.delete("other");
         }
         saveMindspaces(mindspaces);
-        renderMindspaces();
+        renderMindspacesWithMotion(changedMindspaceId);
         resetMindspaceInput();
         if (isRenaming) setMindspaceEditMode(null);
     } else if (event.key === "Escape") {
@@ -2090,7 +2357,8 @@ function clearSidebarSnapback() {
 }
 
 function isSidebarFunctionOpen() {
-    return Boolean(mindspaceEditMode) ||
+    return sidebarPageTarget === "settings" ||
+        Boolean(mindspaceEditMode) ||
         !sidebarSettingsPage.hidden ||
         mindspaceSearchToggle.getAttribute("aria-expanded") === "true" ||
         mindspaceEditToggle.getAttribute("aria-expanded") === "true" ||
@@ -2248,6 +2516,19 @@ mainNav.addEventListener("click", (event) => {
     }
 }, true);
 
+mainNav.addEventListener("click", async (event) => {
+    const link = event.target.closest("a.mindspace");
+    if (!link) return;
+    event.preventDefault();
+    await navigateToMindspace(link.dataset.mindspaceId);
+});
+
+document.getElementById("logo").addEventListener("click", async (event) => {
+    event.preventDefault();
+    await navigateToHome();
+    restoreSidebarAfterFunction();
+});
+
 sidebarSettingsToggle.addEventListener("click", openSidebarSettings);
 sidebarSettingsBack.addEventListener("click", () => {
     closeSidebarSettings();
@@ -2302,7 +2583,7 @@ mindspaceSearchInput.addEventListener("keydown", (event) => {
 
 deleteConfirmation.addEventListener("click", (event) => {
     if (event.target !== deleteConfirmation) return;
-    deleteConfirmation.close("no");
+    closeMindspaceModal(deleteConfirmation, "no");
     dismissEscapeModes();
 });
 
@@ -2321,18 +2602,18 @@ if (navigator.virtualKeyboard) {
 
 privatePasswordDialog.addEventListener("click", (event) => {
     if (event.target !== privatePasswordDialog) return;
-    privatePasswordDialog.close("cancel");
+    closeMindspaceModal(privatePasswordDialog, "cancel");
     dismissEscapeModes();
 });
 
 backupConfirmation.addEventListener("click", (event) => {
     if (event.target !== backupConfirmation) return;
-    backupConfirmation.close("no");
+    closeMindspaceModal(backupConfirmation, "no");
     dismissEscapeModes();
 });
 
 favoriteIconDialog.addEventListener("click", (event) => {
-    if (event.target === favoriteIconDialog) favoriteIconDialog.close("cancel");
+    if (event.target === favoriteIconDialog) closeMindspaceModal(favoriteIconDialog, "cancel");
 });
 
 document.addEventListener("click", (event) => {
@@ -2395,7 +2676,7 @@ document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
         if (favoriteIconDialog.open) {
             event.preventDefault();
-            favoriteIconDialog.close("cancel");
+            closeMindspaceModal(favoriteIconDialog, "cancel");
             return;
         }
         const openMindspaceActions = main.querySelector(".mindspace-actions-toggle[aria-expanded='true']");
@@ -2418,8 +2699,11 @@ document.addEventListener("visibilitychange", () => {
     if (!document.hidden) scheduleMindspaceIdleLock();
 });
 
-window.addEventListener("popstate", () => {
-    window.location.reload();
+window.addEventListener("popstate", async () => {
+    const url = new URL(window.location.href);
+    const nextMindspaceId = url.searchParams.get("mindspaceId");
+    if (nextMindspaceId) await navigateToMindspace(nextMindspaceId, { updateHistory: false });
+    else await navigateToHome({ updateHistory: false });
 });
 
 initializeMindspaces().catch((error) => {

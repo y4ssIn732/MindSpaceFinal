@@ -12,6 +12,10 @@
     --mindspace-control-radius: 8px;
     --mindspace-navigation-font-size: 1.15rem;
     --mindspace-hover-background: rgba(128, 128, 128, 0.18);
+    --mindspace-motion-micro: 120ms;
+    --mindspace-motion-standard: 180ms;
+    --mindspace-motion-navigation: 240ms;
+    --mindspace-motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @supports (height: 100dvh){
@@ -111,6 +115,10 @@ main{
     transform: rotate(-90deg);
 }
 
+.mindspace-section-toggle .function-icon{
+    transition: transform var(--mindspace-motion-micro) var(--mindspace-motion-ease);
+}
+
 .mindspace-section-items{
     display: flex;
     flex-wrap: wrap;
@@ -145,6 +153,9 @@ main{
     border-radius: var(--mindspace-surface-radius);
     background: transparent;
     color: inherit;
+    transition:
+        width var(--mindspace-motion-standard) var(--mindspace-motion-ease),
+        background-color var(--mindspace-motion-micro) ease;
 }
 
 #add-button{
@@ -202,6 +213,9 @@ main{
     border: 2px solid currentColor;
     border-radius: var(--mindspace-surface-radius);
     color: inherit;
+    transition:
+        border-width var(--mindspace-motion-micro) ease,
+        opacity var(--mindspace-motion-micro) ease;
 }
 
 .mindspace-card.favorite{
@@ -265,6 +279,17 @@ main{
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 8px;
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+    transform-origin: top right;
+    transition:
+        opacity var(--mindspace-motion-micro) ease,
+        transform var(--mindspace-motion-standard) var(--mindspace-motion-ease);
+}
+
+.mindspace-actions-menu.is-open{
+    opacity: 1;
+    transform: translateY(0) scale(1);
 }
 
 #mindspace-actions-backdrop{
@@ -274,6 +299,12 @@ main{
     background-color: rgba(0, 0, 0, 0.32);
     touch-action: none;
     overscroll-behavior: contain;
+    opacity: 0;
+    transition: opacity var(--mindspace-motion-micro) ease;
+}
+
+#mindspace-actions-backdrop.is-open{
+    opacity: 1;
 }
 
 body.dark-mode #mindspace-actions-backdrop{
@@ -336,6 +367,16 @@ body.dark-mode #mindspace-actions-backdrop{
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 24px;
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 6px)) scale(0.97);
+    transition:
+        opacity var(--mindspace-motion-micro) ease,
+        transform var(--mindspace-motion-standard) var(--mindspace-motion-ease);
+}
+
+.popup-dialog.is-open{
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
 }
 
 #delete-confirmation::backdrop,
@@ -343,6 +384,15 @@ body.dark-mode #mindspace-actions-backdrop{
 #private-password-dialog::backdrop,
 #favorite-icon-dialog::backdrop{
     background-color: rgba(0, 0, 0, 0.55);
+    opacity: 0;
+    transition: opacity var(--mindspace-motion-standard) ease;
+}
+
+#delete-confirmation.is-open::backdrop,
+#backup-confirmation.is-open::backdrop,
+#private-password-dialog.is-open::backdrop,
+#favorite-icon-dialog.is-open::backdrop{
+    opacity: 1;
 }
 
 .popup-dialog p{
@@ -961,11 +1011,11 @@ body.dark-mode .mindspace-private-icon{
 }
 
 .page-layout.sidebar-snapback{
-    transition: grid-template-columns 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: grid-template-columns var(--mindspace-motion-standard) var(--mindspace-motion-ease);
 }
 
 .page-layout.sidebar-snapback #main-nav{
-    transition: width 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transition: width var(--mindspace-motion-standard) var(--mindspace-motion-ease);
 }
 
 .page-layout > main{
@@ -1016,9 +1066,13 @@ body.sidebar-collapsed .sidebar-brand{
     padding: 0;
 }
 
-body.sidebar-collapsed #main-nav .sidebar-brand-label,
+body.sidebar-collapsed:not(.sidebar-settings-open) #main-nav .sidebar-brand-label,
 body.sidebar-collapsed #main-nav .header-actions{
     display: none;
+}
+
+body.sidebar-collapsed.sidebar-settings-open #main-nav .sidebar-brand-label{
+    display: inline;
 }
 
 body.sidebar-collapsed #main-nav .sidebar-primary-actions .sidebar-action-button > span{
@@ -1891,6 +1945,16 @@ body.dark-mode.sidebar-collapsed #main-nav #mindspace-search-wrapper.is-open{
 }
 
 @media (prefers-reduced-motion: reduce){
+    .mindspace-section-toggle .function-icon,
+    .add-control,
+    .mindspace-card,
+    .mindspace-actions-menu,
+    #mindspace-actions-backdrop,
+    .popup-dialog,
+    #delete-confirmation::backdrop,
+    #backup-confirmation::backdrop,
+    #private-password-dialog::backdrop,
+    #favorite-icon-dialog::backdrop,
     .page-layout.sidebar-snapback,
     .page-layout.sidebar-snapback #main-nav,
     #main-nav .sidebar-dropdown-menu,
@@ -1904,6 +1968,11 @@ body.dark-mode.sidebar-collapsed #main-nav #mindspace-search-wrapper.is-open{
     #mindspace-search-wrapper #mindspace-search-toggle span,
     #mindspace-search-input{
         transition: none;
+    }
+
+    .popup-dialog,
+    .popup-dialog.is-open{
+        transform: translate(-50%, -50%);
     }
 }
 
