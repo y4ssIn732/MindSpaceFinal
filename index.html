@@ -15,7 +15,6 @@
 <body>
     <div class="page-layout">
         <nav id="main-nav" class="popup-panel" aria-label="Hauptnavigation">
-            <span id="sidebar-resize-handle" aria-hidden="true"></span>
             <div class="sidebar-brand">
                 <a id="logo" href="index.html" aria-label="Zur Startseite">
                     <i class="bi bi-stars function-icon sidebar-brand-icon" aria-hidden="true"></i>
@@ -55,10 +54,20 @@
                             </button>
                         </div>
                         <div id="mindspace-search-panel" class="sidebar-dropdown-menu" hidden>
-                            <p id="mindspace-search-status" role="status" aria-live="polite">Search by name to find a MindSpace.</p>
                             <ul id="mindspace-search-results"></ul>
                         </div>
                     </div>
+                    <button id="sidebar-friends-toggle" class="sidebar-action-button" type="button" aria-label="Friends" title="Friends" aria-controls="sidebar-friends-page" aria-expanded="false">
+                        <i class="bi bi-people function-icon" aria-hidden="true"></i>
+                        <span>Friends</span>
+                    </button>
+                    <button id="sidebar-notifications-toggle" class="sidebar-action-button" type="button" aria-label="Notifications" title="Notifications" aria-controls="sidebar-notifications-page" aria-expanded="false">
+                        <i class="bi bi-bell function-icon" aria-hidden="true"></i>
+                        <span>Notifications</span>
+                    </button>
+                </div>
+                <div class="sidebar-divider" aria-hidden="true"></div>
+                <div class="sidebar-secondary-actions">
                     <button id="friends-add-button" class="sidebar-action-button" type="button" aria-label="Add friends" title="Add friends" disabled>
                         <i class="bi bi-person-plus function-icon" aria-hidden="true"></i>
                         <span>Add friends</span>
@@ -67,19 +76,14 @@
                         <i class="bi bi-gear function-icon" aria-hidden="true"></i>
                         <span>Settings</span>
                     </button>
+                    <div id="mindspace-edit-nav-slot" hidden></div>
+                    <section id="recent-mindspaces" aria-label="Recently Opened" hidden>
+                        <button id="recent-mindspaces-toggle" class="sidebar-action-button" type="button" aria-expanded="false" aria-controls="sidebar-recent-page">
+                            <i class="bi bi-clock-history function-icon" aria-hidden="true"></i>
+                            <span>Recently</span>
+                        </button>
+                    </section>
                 </div>
-                <div class="sidebar-divider" aria-hidden="true"></div>
-                <div id="mindspace-edit-nav-slot" hidden></div>
-                <section id="recent-mindspaces" aria-label="Recently Opened" hidden>
-                    <button id="recent-mindspaces-toggle" class="sidebar-dropdown-toggle" type="button" aria-expanded="false" aria-controls="recent-mindspaces-menu">
-                        <span>Recently</span>
-                        <i class="bi bi-chevron-down function-icon sidebar-dropdown-icon" aria-hidden="true"></i>
-                        <i class="bi bi-clock-history function-icon sidebar-collapsed-icon" aria-hidden="true"></i>
-                    </button>
-                    <div id="recent-mindspaces-menu" class="sidebar-dropdown-menu" hidden>
-                        <ul></ul>
-                    </div>
-                </section>
             </div>
             <section id="sidebar-settings-page" aria-labelledby="sidebar-settings-title" hidden>
                 <div class="sidebar-settings-header">
@@ -106,7 +110,34 @@
                     </button>
                 </div>
             </section>
+            <section id="sidebar-friends-page" aria-labelledby="sidebar-friends-title" hidden>
+                <div class="sidebar-secondary-header">
+                    <button id="sidebar-friends-back" type="button" aria-label="Back to navigation" title="Back to navigation">
+                        <i class="bi bi-arrow-left function-icon" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <ul id="sidebar-friends-list" aria-label="Friend list"></ul>
+                <p id="sidebar-friends-empty" class="sidebar-friends-empty" hidden>No friends yet.</p>
+            </section>
+            <section id="sidebar-notifications-page" aria-labelledby="sidebar-notifications-title" hidden>
+                <div class="sidebar-secondary-header">
+                    <button id="sidebar-notifications-back" type="button" aria-label="Back to navigation" title="Back to navigation">
+                        <i class="bi bi-arrow-left function-icon" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <ul id="sidebar-notifications-list" aria-label="Notifications" aria-live="polite"></ul>
+                <p id="sidebar-notifications-empty" class="sidebar-notifications-empty" hidden>No notifications.</p>
+            </section>
+            <section id="sidebar-recent-page" aria-labelledby="sidebar-recent-title" hidden>
+                <div class="sidebar-secondary-header">
+                    <button id="sidebar-recent-back" type="button" aria-label="Back to navigation" title="Back to navigation">
+                        <i class="bi bi-arrow-left function-icon" aria-hidden="true"></i>
+                    </button>
+                </div>
+                <ul id="sidebar-recent-list" aria-label="Recently opened MindSpaces"></ul>
+            </section>
         </nav>
+        <span id="sidebar-resize-handle" aria-hidden="true"></span>
         <main>
             <div class="add-control">
                 <button id="add-button" type="button" aria-label="Namen eingeben">+</button>

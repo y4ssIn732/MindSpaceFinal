@@ -6,19 +6,29 @@ const addButton = document.getElementById("add-button");
 const nameInput = document.getElementById("name-input");
 const main = document.querySelector("main");
 const recentMindspaces = document.getElementById("recent-mindspaces");
-const recentMindspaceList = recentMindspaces.querySelector("ul");
-const recentMindspacesMenu = document.getElementById("recent-mindspaces-menu");
 const recentMindspacesToggle = document.getElementById("recent-mindspaces-toggle");
+const sidebarRecentPage = document.getElementById("sidebar-recent-page");
+const sidebarRecentBack = document.getElementById("sidebar-recent-back");
+const recentMindspaceList = document.getElementById("sidebar-recent-list");
 const mainNavigationPage = document.getElementById("main-navigation-page");
 const sidebarSettingsPage = document.getElementById("sidebar-settings-page");
 const sidebarSettingsToggle = document.getElementById("sidebar-settings-toggle");
 const sidebarSettingsBack = document.getElementById("sidebar-settings-back");
+const sidebarFriendsPage = document.getElementById("sidebar-friends-page");
+const sidebarFriendsToggle = document.getElementById("sidebar-friends-toggle");
+const sidebarFriendsBack = document.getElementById("sidebar-friends-back");
+const sidebarFriendsList = document.getElementById("sidebar-friends-list");
+const sidebarFriendsEmpty = document.getElementById("sidebar-friends-empty");
+const sidebarNotificationsPage = document.getElementById("sidebar-notifications-page");
+const sidebarNotificationsToggle = document.getElementById("sidebar-notifications-toggle");
+const sidebarNotificationsBack = document.getElementById("sidebar-notifications-back");
+const sidebarNotificationsList = document.getElementById("sidebar-notifications-list");
+const sidebarNotificationsEmpty = document.getElementById("sidebar-notifications-empty");
 const mindspaceSearchWrapper = document.getElementById("mindspace-search-wrapper");
 const mindspaceSearchToggle = document.getElementById("mindspace-search-toggle");
 const mindspaceSearchPanel = document.getElementById("mindspace-search-panel");
 const mindspaceSearchInput = document.getElementById("mindspace-search-input");
 const mindspaceSearchClear = document.getElementById("mindspace-search-clear");
-const mindspaceSearchStatus = document.getElementById("mindspace-search-status");
 const mindspaceSearchResults = document.getElementById("mindspace-search-results");
 const deleteConfirmation = document.getElementById("delete-confirmation");
 const backupConfirmation = document.getElementById("backup-confirmation");
@@ -49,6 +59,7 @@ const privatePasswordSlots = Array.from(privatePasswordForm.querySelectorAll(".p
 const privatePasswordMessage = document.getElementById("private-password-message");
 const privatePasswordError = document.getElementById("private-password-error");
 const recentMindspacesStorageKey = "recentMindspaces";
+const recentMindspacesLimit = 8;
 const mindspacesStorageKey = "mindspaces";
 const mindspaceIdleLockDelay = 60 * 1000;
 const sidebarDropdownAnimationDuration = 220;
@@ -82,6 +93,85 @@ const unlockedMindspaceKeys = new Map();
 const mindspaceDocumentStates = new Map();
 const collapsedMindspaceSections = new Set();
 const documentEncoder = new TextEncoder();
+let friends = [
+    { id: "example-friend", name: "Alex Example" }
+];
+let notifications = [
+    {
+        id: "example-friend-request",
+        message: "Sam Example sent you a friend request.",
+        accepts: true,
+        friend: { id: "example-friend-sam", name: "Sam Example" }
+    },
+    {
+        id: "example-message",
+        message: "Welcome to MindSpace.",
+        accepts: false
+    }
+];
+
+function renderFriends() {
+    sidebarFriendsList.replaceChildren();
+    friends.forEach((friend) => {
+        const item = document.createElement("li");
+        item.className = "sidebar-friend";
+
+        const name = document.createElement("span");
+        name.className = "sidebar-friend-name";
+        name.textContent = friend.name;
+
+        const removeButton = document.createElement("button");
+        removeButton.className = "sidebar-friend-remove";
+        removeButton.type = "button";
+        removeButton.dataset.friendId = friend.id;
+        removeButton.setAttribute("aria-label", `Remove ${friend.name}`);
+        removeButton.title = `Remove ${friend.name}`;
+        removeButton.innerHTML = '<i class="bi bi-x-lg function-icon" aria-hidden="true"></i>';
+
+        item.append(name, removeButton);
+        sidebarFriendsList.append(item);
+    });
+    sidebarFriendsEmpty.hidden = friends.length > 0;
+}
+
+function renderNotifications() {
+    sidebarNotificationsList.replaceChildren();
+    notifications.forEach((notification) => {
+        const item = document.createElement("li");
+        item.className = "sidebar-notification";
+
+        const message = document.createElement("span");
+        message.className = "sidebar-notification-message";
+        message.textContent = notification.message;
+
+        const actions = document.createElement("span");
+        actions.className = "sidebar-notification-actions";
+
+        if (notification.accepts) {
+            const acceptButton = document.createElement("button");
+            acceptButton.className = "sidebar-notification-accept";
+            acceptButton.type = "button";
+            acceptButton.dataset.notificationId = notification.id;
+            acceptButton.setAttribute("aria-label", `Accept ${notification.message}`);
+            acceptButton.title = "Accept";
+            acceptButton.innerHTML = '<i class="bi bi-check-lg function-icon" aria-hidden="true"></i>';
+            actions.append(acceptButton);
+        }
+
+        const removeButton = document.createElement("button");
+        removeButton.className = "sidebar-notification-remove";
+        removeButton.type = "button";
+        removeButton.dataset.notificationId = notification.id;
+        removeButton.setAttribute("aria-label", `Delete ${notification.message}`);
+        removeButton.title = "Delete";
+        removeButton.innerHTML = '<i class="bi bi-x-lg function-icon" aria-hidden="true"></i>';
+        actions.append(removeButton);
+
+        item.append(message, actions);
+        sidebarNotificationsList.append(item);
+    });
+    sidebarNotificationsEmpty.hidden = notifications.length > 0;
+}
 
 function lockPageScrollForModal() {
     if (document.documentElement.classList.contains("modal-open")) return;
@@ -482,7 +572,7 @@ function createMindspaceCard(mindspace) {
     toggle.setAttribute("aria-label", `Actions for ${mindspace.name}`);
     toggle.setAttribute("aria-expanded", "false");
     const toggleIcon = document.createElement("i");
-    toggleIcon.className = "bi bi-three-dots function-icon";
+    toggleIcon.className = "bi bi-three-dots-vertical function-icon";
     toggleIcon.setAttribute("aria-hidden", "true");
     toggle.append(toggleIcon);
 
@@ -681,19 +771,11 @@ function renderMindspaceSearchResults() {
         : [];
 
     mindspaceSearchResults.replaceChildren();
-    mindspaceSearchClear.hidden = !query;
+    mindspaceSearchClear.hidden =
+        mindspaceSearchToggle.getAttribute("aria-expanded") !== "true" || !query;
 
-    if (!query) {
-        mindspaceSearchStatus.textContent = "Search by name to find a MindSpace.";
-        return;
-    }
+    if (!query || matches.length === 0) return;
 
-    if (matches.length === 0) {
-        mindspaceSearchStatus.textContent = "No MindSpaces found.";
-        return;
-    }
-
-    mindspaceSearchStatus.textContent = `${matches.length} ${matches.length === 1 ? "MindSpace" : "MindSpaces"} found.`;
     matches.forEach((mindspace) => {
         const item = document.createElement("li");
         item.append(createMindspaceLink(mindspace));
@@ -702,7 +784,56 @@ function renderMindspaceSearchResults() {
 }
 
 function closeMindspaceEditMenu() {
+    const isTitleMenu = Boolean(mindspaceEditWrapper.closest(".document-title-row"));
+    if (isTitleMenu && mindspaceEditToggle.getAttribute("aria-expanded") === "true") {
+        mindspaceEditToggle.setAttribute("aria-expanded", "false");
+        mindspaceEditMenu.classList.remove("is-open");
+        const activeTimer = mindspaceActionCloseTimers.get(mindspaceEditMenu);
+        if (activeTimer !== undefined) window.clearTimeout(activeTimer);
+        const closeTimer = window.setTimeout(() => {
+            if (mindspaceEditToggle.getAttribute("aria-expanded") === "false") {
+                mindspaceEditMenu.hidden = true;
+            }
+            mindspaceActionCloseTimers.delete(mindspaceEditMenu);
+        }, reducedMindspaceMotion.matches ? 0 : motionStandardDuration);
+        mindspaceActionCloseTimers.set(mindspaceEditMenu, closeTimer);
+        closeMindspacePopupBackdrop();
+        return;
+    }
+
     setSidebarDropdownOpen(mindspaceEditToggle, mindspaceEditMenu, false);
+}
+
+function openMindspacePopupBackdrop() {
+    mindspaceActionsBackdrop.hidden = false;
+    window.requestAnimationFrame(() => {
+        const hasOpenActionMenu = Boolean(
+            main.querySelector(".mindspace-actions-toggle[aria-expanded='true']")
+        );
+        const hasOpenEditMenu = mindspaceEditToggle.getAttribute("aria-expanded") === "true";
+        if (hasOpenActionMenu || hasOpenEditMenu) {
+            mindspaceActionsBackdrop.classList.add("is-open");
+        }
+    });
+}
+
+function closeMindspacePopupBackdrop() {
+    const hasOpenActionMenu = Boolean(
+        main.querySelector(".mindspace-actions-toggle[aria-expanded='true']")
+    );
+    const hasOpenEditMenu = mindspaceEditToggle.getAttribute("aria-expanded") === "true";
+    if (hasOpenActionMenu || hasOpenEditMenu) return;
+
+    mindspaceActionsBackdrop.classList.remove("is-open");
+    window.setTimeout(() => {
+        const actionMenuStillOpen = Boolean(
+            main.querySelector(".mindspace-actions-toggle[aria-expanded='true']")
+        );
+        const editMenuStillOpen = mindspaceEditToggle.getAttribute("aria-expanded") === "true";
+        if (!actionMenuStillOpen && !editMenuStillOpen) {
+            mindspaceActionsBackdrop.hidden = true;
+        }
+    }, reducedMindspaceMotion.matches ? 0 : motionStandardDuration);
 }
 
 function closeMindspaceActionMenus() {
@@ -722,44 +853,56 @@ function closeMindspaceActionMenus() {
         }, reducedMindspaceMotion.matches ? 0 : motionStandardDuration);
         mindspaceActionCloseTimers.set(menu, closeTimer);
     });
-    mindspaceActionsBackdrop.classList.remove("is-open");
-    window.setTimeout(() => {
-        if (!mindspaceActionsBackdrop.classList.contains("is-open")) {
-            mindspaceActionsBackdrop.hidden = true;
-        }
-    }, reducedMindspaceMotion.matches ? 0 : motionMicroDuration);
+    closeMindspacePopupBackdrop();
 }
 
 mindspaceActionsBackdrop.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     closeMindspaceActionMenus();
+    closeMindspaceEditMenu();
 });
 mindspaceActionsBackdrop.addEventListener("wheel", (event) => event.preventDefault(), { passive: false });
 
 function closeMindspaceSearch() {
     mindspaceSearchWrapper.classList.remove("is-open");
     setSidebarDropdownOpen(mindspaceSearchToggle, mindspaceSearchPanel, false);
+    mindspaceSearchClear.hidden = true;
 }
 
 let sidebarPageTarget = "navigation";
 let sidebarPageTransition = Promise.resolve();
 
-function queueSidebarPageTransition(target, restoreFocus) {
+function queueSidebarPageTransition(target, restoreFocusTarget = null) {
     sidebarPageTarget = target;
     sidebarPageTransition = sidebarPageTransition.then(async () => {
         if (sidebarPageTarget !== target) return;
 
-        const showSettings = target === "settings";
-        const outgoing = showSettings ? mainNavigationPage : sidebarSettingsPage;
-        const incoming = showSettings ? sidebarSettingsPage : mainNavigationPage;
-        if (incoming.hidden === false && outgoing.hidden === true) return;
+        const pages = [
+            mainNavigationPage,
+            sidebarSettingsPage,
+            sidebarFriendsPage,
+            sidebarNotificationsPage,
+            sidebarRecentPage
+        ];
+        const incoming = target === "settings"
+            ? sidebarSettingsPage
+            : target === "friends"
+                ? sidebarFriendsPage
+                : target === "notifications"
+                    ? sidebarNotificationsPage
+                    : target === "recent"
+                        ? sidebarRecentPage
+                        : mainNavigationPage;
+        const outgoing = pages.find((page) => page !== incoming && !page.hidden);
+        const isSecondaryPage = target !== "navigation";
+        if (incoming.hidden === false && !outgoing) return;
 
-        if (showSettings) document.body.classList.add("sidebar-settings-open");
-        if (outgoing.hidden === false) {
+        if (isSecondaryPage) document.body.classList.add("sidebar-subpage-open");
+        if (outgoing) {
             await getMotionAnimation(outgoing, [
                 { opacity: 1, transform: "translateX(0)" },
-                { opacity: 0, transform: `translateX(${showSettings ? "-10px" : "10px"})` }
+                { opacity: 0, transform: `translateX(${isSecondaryPage ? "-10px" : "10px"})` }
             ], motionMicroDuration);
             outgoing.hidden = true;
         }
@@ -767,15 +910,21 @@ function queueSidebarPageTransition(target, restoreFocus) {
         if (sidebarPageTarget !== target) return;
         incoming.hidden = false;
         await getMotionAnimation(incoming, [
-            { opacity: 0, transform: `translateX(${showSettings ? "10px" : "-10px"})` },
+            { opacity: 0, transform: `translateX(${isSecondaryPage ? "10px" : "-10px"})` },
             { opacity: 1, transform: "translateX(0)" }
         ], motionMicroDuration);
 
-        sidebarSettingsToggle.setAttribute("aria-expanded", String(showSettings));
-        if (!showSettings) document.body.classList.remove("sidebar-settings-open");
-        if (showSettings) sidebarSettingsBack.focus();
+        sidebarSettingsToggle.setAttribute("aria-expanded", String(target === "settings"));
+        sidebarFriendsToggle.setAttribute("aria-expanded", String(target === "friends"));
+        sidebarNotificationsToggle.setAttribute("aria-expanded", String(target === "notifications"));
+        recentMindspacesToggle.setAttribute("aria-expanded", String(target === "recent"));
+        if (!isSecondaryPage) document.body.classList.remove("sidebar-subpage-open");
+        if (target === "settings") sidebarSettingsBack.focus();
+        else if (target === "friends") sidebarFriendsBack.focus();
+        else if (target === "notifications") sidebarNotificationsBack.focus();
+        else if (target === "recent") sidebarRecentBack.focus();
         else {
-            if (restoreFocus) sidebarSettingsToggle.focus();
+            restoreFocusTarget?.focus();
             restoreSidebarAfterFunction();
         }
     });
@@ -784,7 +933,7 @@ function queueSidebarPageTransition(target, restoreFocus) {
 
 function closeSidebarSettings(restoreFocus = true) {
     if (sidebarSettingsPage.hidden && sidebarPageTarget === "navigation") return;
-    queueSidebarPageTransition("navigation", restoreFocus);
+    queueSidebarPageTransition("navigation", restoreFocus ? sidebarSettingsToggle : null);
 }
 
 function openSidebarSettings() {
@@ -792,11 +941,62 @@ function openSidebarSettings() {
     closeMindspaceSearch();
     closeMindspaceEditMenu();
     setSidebarDropdownOpen(mindspaceBackupToggle, mindspaceBackupMenu, false);
-    setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, false);
-    queueSidebarPageTransition("settings", false);
+    queueSidebarPageTransition("settings");
+}
+
+function closeSidebarFriends(restoreFocus = true) {
+    if (sidebarFriendsPage.hidden && sidebarPageTarget === "navigation") return;
+    queueSidebarPageTransition("navigation", restoreFocus ? sidebarFriendsToggle : null);
+}
+
+function openSidebarFriends() {
+    if (mindspaceEditMode) setMindspaceEditMode(null);
+    closeMindspaceSearch();
+    closeMindspaceEditMenu();
+    renderFriends();
+    queueSidebarPageTransition("friends");
+}
+
+function closeSidebarNotifications(restoreFocus = true) {
+    if (sidebarNotificationsPage.hidden && sidebarPageTarget === "navigation") return;
+    queueSidebarPageTransition("navigation", restoreFocus ? sidebarNotificationsToggle : null);
+}
+
+function openSidebarNotifications() {
+    if (mindspaceEditMode) setMindspaceEditMode(null);
+    closeMindspaceSearch();
+    closeMindspaceEditMenu();
+    renderNotifications();
+    queueSidebarPageTransition("notifications");
+}
+
+function closeSidebarRecent(restoreFocus = true) {
+    if (sidebarRecentPage.hidden && sidebarPageTarget === "navigation") return Promise.resolve();
+    return queueSidebarPageTransition("navigation", restoreFocus ? recentMindspacesToggle : null);
+}
+
+function openSidebarRecent() {
+    if (mindspaceEditMode) setMindspaceEditMode(null);
+    closeMindspaceSearch();
+    closeMindspaceEditMenu();
+    renderRecentMindspaces();
+    queueSidebarPageTransition("recent");
 }
 
 function updateMindspaceEditPlacement() {
+    const titleRow = main.querySelector(".document-title-row");
+    if (titleRow) {
+        mindspaceEditNavSlot.hidden = true;
+        if (mindspaceEditWrapper.parentElement !== titleRow) {
+            closeMindspaceEditMenu();
+            titleRow.append(mindspaceEditWrapper);
+        }
+        mindspaceEditIcon.className = mindspaceEditMode
+            ? "bi bi-x-lg function-icon"
+            : "bi bi-three-dots-vertical function-icon";
+        return;
+    }
+
     const shouldBeInNavigation = !mindspaceEditMode;
     if (shouldBeInNavigation) {
         mindspaceEditNavSlot.hidden = false;
@@ -812,6 +1012,9 @@ function updateMindspaceEditPlacement() {
         closeMindspaceEditMenu();
         headerActions.append(mindspaceEditWrapper);
     }
+    mindspaceEditIcon.className = mindspaceEditMode
+        ? "bi bi-x-lg function-icon"
+        : "bi bi-pencil-square function-icon";
 }
 
 function setMindspaceEditMode(mode) {
@@ -831,7 +1034,6 @@ function setMindspaceEditMode(mode) {
     mindspaceEditMode = mode;
     headerActions.classList.toggle("is-editing", Boolean(mode));
     mindspaceEditLabel.hidden = !mode;
-    mindspaceEditIcon.className = mode ? "bi bi-x-lg function-icon" : "bi bi-pencil-square function-icon";
     mindspaceEditToggle.classList.toggle("is-editing", Boolean(mode));
     mindspaceEditToggle.setAttribute("aria-label", mode ? "Bearbeitung beenden" : "MindSpaces bearbeiten");
     const modeNames = {
@@ -857,11 +1059,12 @@ function getRecentMindspaceIds() {
     }
 
     const mindspaces = getMindspaces();
-    const ids = storedIds.map((id) => {
+    const validIds = storedIds.map((id) => {
         if (mindspaces.some((mindspace) => mindspace.id === id)) return id;
         const matches = mindspaces.filter((mindspace) => mindspace.name === id);
         return matches.length === 1 ? matches[0].id : null;
     }).filter(Boolean);
+    const ids = [...new Set(validIds)].slice(0, recentMindspacesLimit);
     if (ids.length !== storedIds.length || ids.some((id, index) => id !== storedIds[index])) {
         localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
     }
@@ -878,15 +1081,7 @@ function renderRecentMindspaces() {
         const mindspace = mindspacesById.get(id);
         if (!mindspace) return;
         const item = document.createElement("li");
-        const link = document.createElement("a");
-        const documentUrl = new URL(window.location.href);
-        documentUrl.searchParams.set("mindspaceId", mindspace.id);
-        documentUrl.searchParams.delete("mindspace");
-        link.href = documentUrl.toString();
-        const name = document.createElement("span");
-        name.textContent = mindspace.name;
-        link.append(name);
-        item.append(link);
+        item.append(createMindspaceLink(mindspace));
         recentMindspaceList.append(item);
     });
     updateSidebarClipping();
@@ -895,7 +1090,10 @@ function renderRecentMindspaces() {
 function rememberOpenedMindspace(id) {
     const ids = getRecentMindspaceIds().filter((recentId) => recentId !== id);
     ids.unshift(id);
-    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids.slice(0, 3)));
+    localStorage.setItem(
+        recentMindspacesStorageKey,
+        JSON.stringify(ids.slice(0, recentMindspacesLimit))
+    );
     renderRecentMindspaces();
 }
 
@@ -1323,7 +1521,6 @@ async function lockOpenedMindspace(mindspaceId) {
         const latestMindspace = getMindspaces().find((item) => item.id === mindspaceId);
         if (!state || !latestMindspace) return;
 
-        mindspaceEditWrapper.hidden = true;
         setMindspaceEditMode(null);
         editorHidden = true;
         await animateMindspaceTextTransition(
@@ -1454,37 +1651,6 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
         });
     }
 
-    const toolbar = document.createElement("div");
-    toolbar.className = "document-toolbar";
-    toolbar.setAttribute("role", "toolbar");
-    toolbar.setAttribute("aria-label", "Text formatting");
-    [
-        ["bold", "Bold", "bi-type-bold"],
-        ["italic", "Italic", "bi-type-italic"],
-        ["underline", "Underline", "bi-type-underline"],
-        ["insertUnorderedList", "Bulleted list", "bi-list-ul"],
-        ["insertOrderedList", "Numbered list", "bi-list-ol"],
-        ["undo", "Undo", "bi-arrow-counterclockwise"],
-        ["redo", "Redo", "bi-arrow-clockwise"]
-    ].forEach(([command, label, icon]) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "document-toolbar-button";
-        button.setAttribute("aria-label", label);
-        button.title = label;
-        const buttonIcon = document.createElement("i");
-        buttonIcon.className = `bi ${icon}`;
-        buttonIcon.setAttribute("aria-hidden", "true");
-        button.append(buttonIcon);
-        button.addEventListener("mousedown", (event) => event.preventDefault());
-        button.addEventListener("click", () => {
-            editor.focus();
-            if (!document.execCommand(command, false)) return;
-            if (mindspace) scheduleMindspaceDocumentSave(mindspace.id, mindspaceDocumentStates.get(mindspace.id));
-        });
-        toolbar.append(button);
-    });
-
     const saveStatus = document.createElement("p");
     saveStatus.id = "document-save-status";
     saveStatus.className = "document-save-status";
@@ -1501,7 +1667,11 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
 
     document.body.classList.add("document-open");
     main.classList.add("document-view");
-    main.replaceChildren(title, toolbar, saveStatus, editor);
+    const titleRow = document.createElement("div");
+    titleRow.className = "document-title-row";
+    titleRow.append(title);
+    main.replaceChildren(titleRow, saveStatus, editor);
+    updateMindspaceEditPlacement();
     document.title = `${name} - MindSpace`;
 }
 
@@ -1522,8 +1692,11 @@ function showLockedMindspaceDocument(mindspace) {
 
     document.body.classList.add("document-open");
     main.classList.add("document-view");
-    main.replaceChildren(title, encryptedText);
-    mindspaceEditWrapper.hidden = true;
+    const titleRow = document.createElement("div");
+    titleRow.className = "document-title-row";
+    titleRow.append(title);
+    main.replaceChildren(titleRow, encryptedText);
+    updateMindspaceEditPlacement();
     document.title = `${mindspace.name} - MindSpace`;
 }
 
@@ -1684,7 +1857,11 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
 
     document.body.classList.add("document-open");
     main.classList.add("document-view");
-    main.replaceChildren(title, animation);
+    const titleRow = document.createElement("div");
+    titleRow.className = "document-title-row";
+    titleRow.append(title);
+    main.replaceChildren(titleRow, animation);
+    updateMindspaceEditPlacement();
     document.title = `${mindspace.name} - MindSpace`;
 
     if (operationCount === 0) return Promise.resolve();
@@ -1824,6 +2001,30 @@ mindspaceEditToggle.addEventListener("click", () => {
     }
 
     const isOpen = mindspaceEditToggle.getAttribute("aria-expanded") === "true";
+    closeMindspaceActionMenus();
+    if (mindspaceEditWrapper.closest(".document-title-row")) {
+        if (isOpen) {
+            closeMindspaceEditMenu();
+            return;
+        }
+
+        const closeTimer = mindspaceActionCloseTimers.get(mindspaceEditMenu);
+        if (closeTimer !== undefined) {
+            window.clearTimeout(closeTimer);
+            mindspaceActionCloseTimers.delete(mindspaceEditMenu);
+        }
+        mindspaceEditToggle.setAttribute("aria-expanded", "true");
+        mindspaceEditMenu.hidden = false;
+        openMindspacePopupBackdrop();
+        window.requestAnimationFrame(() => {
+            if (mindspaceEditToggle.getAttribute("aria-expanded") === "true") {
+                mindspaceEditMenu.classList.add("is-open");
+            }
+        });
+        mindspaceEditMenu.querySelector("button:not([hidden])")?.focus();
+        return;
+    }
+
     setSidebarDropdownOpen(mindspaceEditToggle, mindspaceEditMenu, !isOpen);
 });
 
@@ -2085,11 +2286,10 @@ main.addEventListener("click", async (event) => {
                 window.clearTimeout(closeTimer);
                 mindspaceActionCloseTimers.delete(menu);
             }
-            mindspaceActionsBackdrop.hidden = false;
+            openMindspacePopupBackdrop();
             window.requestAnimationFrame(() => {
                 if (actionsToggle.getAttribute("aria-expanded") === "true") {
                     menu.classList.add("is-open");
-                    mindspaceActionsBackdrop.classList.add("is-open");
                 }
             });
 
@@ -2152,7 +2352,6 @@ main.addEventListener("click", async (event) => {
                     "ltr"
                 );
                 unlockedMindspaceKeys.set(mindspace.id, unlocked.key);
-                mindspaceEditWrapper.hidden = false;
                 showMindspaceDocument(mindspace, unlocked.content);
             } finally {
                 mindspaceTransitionInProgress = false;
@@ -2234,20 +2433,28 @@ function dismissEscapeModes(restoreFocus = false) {
     const wasSearchOpen = mindspaceSearchToggle.getAttribute("aria-expanded") === "true";
     const wasBackupOpen = mindspaceBackupToggle.getAttribute("aria-expanded") === "true";
     const wasSettingsOpen = !sidebarSettingsPage.hidden;
+    const wasFriendsOpen = !sidebarFriendsPage.hidden;
+    const wasNotificationsOpen = !sidebarNotificationsPage.hidden;
+    const wasRecentOpen = !sidebarRecentPage.hidden;
     if (mindspaceEditMode) setMindspaceEditMode(null);
     if (!nameInput.hidden) resetMindspaceInput();
 
     closeMindspaceSearch();
     setSidebarDropdownOpen(mindspaceBackupToggle, mindspaceBackupMenu, false);
     closeMindspaceEditMenu();
-    setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, false);
     if (wasSettingsOpen) closeSidebarSettings(false);
+    if (wasFriendsOpen) closeSidebarFriends(false);
+    if (wasNotificationsOpen) closeSidebarNotifications(false);
+    if (wasRecentOpen) closeSidebarRecent(false);
     if (restoreFocus && mindspaceId === null && document.activeElement instanceof HTMLButtonElement) {
         document.activeElement.blur();
     }
     if (restoreFocus && wasSearchOpen) mindspaceSearchToggle.focus();
     if (restoreFocus && wasBackupOpen) mindspaceBackupToggle.focus();
     if (restoreFocus && wasSettingsOpen) sidebarSettingsToggle.focus();
+    if (restoreFocus && wasFriendsOpen) sidebarFriendsToggle.focus();
+    if (restoreFocus && wasNotificationsOpen) sidebarNotificationsToggle.focus();
+    if (restoreFocus && wasRecentOpen) recentMindspacesToggle.focus();
     restoreSidebarAfterFunction();
 }
 
@@ -2357,12 +2564,14 @@ function clearSidebarSnapback() {
 }
 
 function isSidebarFunctionOpen() {
-    return sidebarPageTarget === "settings" ||
+    return sidebarPageTarget !== "navigation" ||
         Boolean(mindspaceEditMode) ||
         !sidebarSettingsPage.hidden ||
+        !sidebarFriendsPage.hidden ||
+        !sidebarNotificationsPage.hidden ||
+        !sidebarRecentPage.hidden ||
         mindspaceSearchToggle.getAttribute("aria-expanded") === "true" ||
         mindspaceEditToggle.getAttribute("aria-expanded") === "true" ||
-        recentMindspacesToggle.getAttribute("aria-expanded") === "true" ||
         mindspaceBackupToggle.getAttribute("aria-expanded") === "true";
 }
 
@@ -2393,7 +2602,7 @@ function finishSidebarResize(shouldCommit) {
 
     const { pointerId, startCollapsed, width } = sidebarResizeState;
     const targetCollapsed = shouldCommit ? width <= sidebarResizeThreshold : startCollapsed;
-    const targetWidth = targetCollapsed && !document.body.classList.contains("sidebar-settings-open")
+    const targetWidth = targetCollapsed && !document.body.classList.contains("sidebar-subpage-open")
         ? 40
         : 220;
     const shouldAnimate = Math.abs(width - targetWidth) > 1;
@@ -2521,6 +2730,10 @@ mainNav.addEventListener("click", async (event) => {
     if (!link) return;
     event.preventDefault();
     await navigateToMindspace(link.dataset.mindspaceId);
+    if (!sidebarRecentPage.hidden) {
+        await closeSidebarRecent(false);
+        restoreSidebarAfterFunction();
+    }
 });
 
 document.getElementById("logo").addEventListener("click", async (event) => {
@@ -2534,10 +2747,45 @@ sidebarSettingsBack.addEventListener("click", () => {
     closeSidebarSettings();
     restoreSidebarAfterFunction();
 });
+sidebarFriendsToggle.addEventListener("click", openSidebarFriends);
+sidebarFriendsBack.addEventListener("click", () => {
+    closeSidebarFriends();
+    restoreSidebarAfterFunction();
+});
+sidebarNotificationsToggle.addEventListener("click", openSidebarNotifications);
+sidebarNotificationsBack.addEventListener("click", () => {
+    closeSidebarNotifications();
+    restoreSidebarAfterFunction();
+});
+recentMindspacesToggle.addEventListener("click", openSidebarRecent);
+sidebarRecentBack.addEventListener("click", () => {
+    closeSidebarRecent();
+    restoreSidebarAfterFunction();
+});
 
-recentMindspacesToggle.addEventListener("click", () => {
-    const isOpen = recentMindspacesToggle.getAttribute("aria-expanded") === "true";
-    setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, !isOpen);
+sidebarFriendsList.addEventListener("click", (event) => {
+    const removeButton = event.target.closest(".sidebar-friend-remove");
+    if (!removeButton) return;
+    friends = friends.filter((friend) => friend.id !== removeButton.dataset.friendId);
+    renderFriends();
+});
+
+sidebarNotificationsList.addEventListener("click", (event) => {
+    const actionButton = event.target.closest("[data-notification-id]");
+    if (!actionButton) return;
+
+    const notification = notifications.find(
+        (item) => item.id === actionButton.dataset.notificationId
+    );
+    if (!notification) return;
+
+    if (actionButton.classList.contains("sidebar-notification-accept") && notification.friend) {
+        if (!friends.some((friend) => friend.id === notification.friend.id)) {
+            friends = [...friends, notification.friend];
+        }
+    }
+    notifications = notifications.filter((item) => item.id !== notification.id);
+    renderNotifications();
 });
 
 mindspaceBackupToggle.addEventListener("click", () => {
@@ -2560,6 +2808,8 @@ mindspaceSearchToggle.addEventListener("click", () => {
     if (!isOpen) {
         renderMindspaceSearchResults();
         mindspaceSearchInput.focus();
+    } else {
+        mindspaceSearchClear.hidden = true;
     }
 });
 
@@ -2630,12 +2880,21 @@ document.addEventListener("click", (event) => {
     if (!occurredWithin("#mindspace-backup-wrapper")) {
         setSidebarDropdownOpen(mindspaceBackupToggle, mindspaceBackupMenu, false);
     }
-    if (!occurredWithin("#recent-mindspaces")) {
-        setSidebarDropdownOpen(recentMindspacesToggle, recentMindspacesMenu, false);
-    }
     if (!sidebarSettingsPage.hidden &&
         !occurredWithin("#sidebar-settings-page, #sidebar-settings-toggle")) {
         closeSidebarSettings(false);
+    }
+    if (!sidebarFriendsPage.hidden &&
+        !occurredWithin("#sidebar-friends-page, #sidebar-friends-toggle")) {
+        closeSidebarFriends(false);
+    }
+    if (!sidebarNotificationsPage.hidden &&
+        !occurredWithin("#sidebar-notifications-page, #sidebar-notifications-toggle")) {
+        closeSidebarNotifications(false);
+    }
+    if (!sidebarRecentPage.hidden &&
+        !occurredWithin("#sidebar-recent-page, #recent-mindspaces-toggle")) {
+        closeSidebarRecent(false);
     }
 
     if (mindspaceEditMode &&
@@ -2656,6 +2915,17 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Tab") {
+        if (mindspaceEditToggle.getAttribute("aria-expanded") === "true" &&
+            mindspaceEditWrapper.closest(".document-title-row")) {
+            event.preventDefault();
+            const buttons = Array.from(mindspaceEditMenu.querySelectorAll("button:not([hidden])"));
+            const currentIndex = buttons.indexOf(document.activeElement);
+            const nextIndex = event.shiftKey
+                ? (currentIndex <= 0 ? buttons.length - 1 : currentIndex - 1)
+                : (currentIndex + 1) % buttons.length;
+            buttons[nextIndex]?.focus();
+            return;
+        }
         if (!document.body.classList.contains("document-open") && !favoriteIconDialog.open) event.preventDefault();
     }
 
