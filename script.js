@@ -1,3 +1,5 @@
+import gsap from "gsap";
+
 const themeToggle = document.getElementById("theme-toggle");
 const themeIcon = themeToggle.querySelector("i");
 const isDarkModeOnLoad = localStorage.getItem("theme") === "dark";
@@ -242,15 +244,28 @@ async function closeMindspaceModal(dialog, returnValue) {
     dialog.close(returnValue);
     closingDialogs.delete(dialog);
 }
-
 function getMotionAnimation(element, frames, duration, options = {}) {
-    if (reducedMindspaceMotion.matches) return Promise.resolve();
-    const animation = element.animate(frames, {
-        duration,
-        easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
-        ...options
-    });
-    return animation.finished.catch(() => undefined);
+	if (reducedMindspaceMotion.matches) return Promise.resolve();
+
+	if (!frames || frames.length < 2) return Promise.resolve();
+
+	const startFrame = frames[0];
+	const endFrame = frames[frames.length - 1];
+
+	return new Promise((resolve) => {
+		gsap.to(element, {
+			...endFrame,
+			duration: duration / 1000,
+			ease: "power1.inOut",
+			immediateRender: false,
+			onStart: () => {
+				Object.assign(element.style, startFrame);
+			},
+			onComplete: () => {
+				resolve();
+			}
+		});
+	});
 }
 
 [deleteConfirmation, backupConfirmation, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
@@ -1107,7 +1122,7 @@ function getDocumentEditorLine(editor) {
     if (!selection || !selection.rangeCount || !selection.isCollapsed ||
         !editor.contains(selection.anchorNode)) return null;
 
-    let element = selection.anchorNode.nodeType === Node.ELEMENT_NODE
+    const element = selection.anchorNode.nodeType === Node.ELEMENT_NODE
         ? selection.anchorNode
         : selection.anchorNode.parentElement;
     if (!element || element.closest("li")) return null;

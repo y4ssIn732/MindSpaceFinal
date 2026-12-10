@@ -1,0 +1,26 @@
+{
+  "name": "mindspace",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "npm@11.21.3",
+  "scripts": {
+    "lint": "eslint .",
+    "lint:js": "eslint \"**/*.js\"",
+    "lint:html": "eslint \"**/*.html\"",
+    "lint:css": "eslint \"**/*.css\""
+  },
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24"
+  },
+  "devDependencies": {
+    "@eslint/css": "2.0.1",
+    "@eslint/js": "10.0.1",
+    "@html-eslint/eslint-plugin": "0.69.0",
+    "eslint": "10.16.0",
+    "globals": "17.15.0"
+  },
+  "dependencies": {
+    "gsap": "^3.15.1"
+  }
+}
