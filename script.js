@@ -244,7 +244,7 @@ async function closeMindspaceModal(dialog, returnValue) {
     dialog.close(returnValue);
     closingDialogs.delete(dialog);
 }
-function getMotionAnimation(element, frames, duration, options = {}) {
+function getMotionAnimation(element, frames, duration, _options = {}) {
 	if (reducedMindspaceMotion.matches) return Promise.resolve();
 
 	if (!frames || frames.length < 2) return Promise.resolve();
@@ -253,18 +253,19 @@ function getMotionAnimation(element, frames, duration, options = {}) {
 	const endFrame = frames[frames.length - 1];
 
 	return new Promise((resolve) => {
-		gsap.to(element, {
-			...endFrame,
-			duration: duration / 1000,
-			ease: "power1.inOut",
-			immediateRender: false,
-			onStart: () => {
-				Object.assign(element.style, startFrame);
-			},
-			onComplete: () => {
-				resolve();
+		gsap.fromTo(
+			element,
+			startFrame,
+			{
+				...endFrame,
+				duration: duration / 1000,
+				ease: "power1.inOut",
+				overwrite: "auto",
+				onComplete: () => {
+					resolve();
+				}
 			}
-		});
+		);
 	});
 }
 
