@@ -18,9 +18,10 @@ export default defineConfig([
         extends: ["js/recommended"],
         languageOptions: {
             ecmaVersion: "latest",
-            sourceType: "module",
+            sourceType: "script",
             globals: {
-                ...globals.browser
+                ...globals.browser,
+                gsap: "readonly"
             }
         },
         rules: {

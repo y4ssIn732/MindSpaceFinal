@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>MindSpace</title>
     <link rel="stylesheet" href="style.css">
+    <script src="node_modules/gsap/dist/gsap.min.js" defer></script>
     <script src="script.js" defer></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
@@ -17,7 +18,10 @@
         <nav id="main-nav" class="popup-panel" aria-label="Hauptnavigation">
             <div class="sidebar-brand">
                 <a id="logo" href="index.html" aria-label="Zur Startseite">
-                    <i class="bi bi-stars function-icon sidebar-brand-icon" aria-hidden="true"></i>
+                    <span class="sidebar-brand-icon" aria-hidden="true">
+                        <i class="bi bi-stars function-icon sidebar-brand-stars"></i>
+                        <i class="bi bi-house function-icon sidebar-brand-home"></i>
+                    </span>
                     <span class="sidebar-brand-label">Mind<span id="logo-image-text">Space</span>.</span>
                 </a>
                 <span id="mindspace-edit-status" class="visually-hidden" aria-live="polite"></span>

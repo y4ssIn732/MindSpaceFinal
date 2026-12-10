@@ -1,0 +1,10 @@
+{
+  "eslint.validate": [
+    "javascript",
+    "html",
+    "css"
+  ],
+  "editor.codeActionsOnSave": {
+    "source.fixAll.eslint": "explicit"
+  }
+}

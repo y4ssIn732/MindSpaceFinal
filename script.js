@@ -1,5 +1,3 @@
-import gsap from "gsap";
-
 const themeToggle = document.getElementById("theme-toggle");
 const themeIcon = themeToggle.querySelector("i");
 const isDarkModeOnLoad = localStorage.getItem("theme") === "dark";
@@ -228,7 +226,13 @@ function showMindspaceModal(dialog) {
         dialog.classList.add("is-open");
     } else {
         window.requestAnimationFrame(() => {
-            if (dialog.open && !closingDialogs.has(dialog)) dialog.classList.add("is-open");
+            if (dialog.open && !closingDialogs.has(dialog)) {
+                dialog.classList.add("is-open");
+                getMotionAnimation(dialog, [
+                    { opacity: 0, y: 6, scale: 0.97 },
+                    { opacity: 1, y: 0, scale: 1 }
+                ], motionStandardDuration, { clearProps: "opacity,transform" });
+            }
         });
     }
 }
@@ -237,35 +241,39 @@ async function closeMindspaceModal(dialog, returnValue) {
     if (!dialog.open || closingDialogs.has(dialog)) return;
 
     closingDialogs.add(dialog);
+    const shouldAnimate = dialog.classList.contains("is-open");
     dialog.classList.remove("is-open");
-    if (!reducedMindspaceMotion.matches) {
-        await new Promise((resolve) => window.setTimeout(resolve, motionStandardDuration));
+    if (shouldAnimate) {
+        await getMotionAnimation(dialog, [
+            { opacity: 1, y: 0, scale: 1 },
+            { opacity: 0, y: 6, scale: 0.97 }
+        ], motionStandardDuration, { clearProps: "opacity,transform", fromCurrent: true });
     }
     dialog.close(returnValue);
     closingDialogs.delete(dialog);
 }
-function getMotionAnimation(element, frames, duration, _options = {}) {
-	if (reducedMindspaceMotion.matches) return Promise.resolve();
+function getMotionAnimation(element, frames, duration, options = {}) {
+	if (reducedMindspaceMotion.matches || !frames || frames.length < 2) return Promise.resolve();
 
-	if (!frames || frames.length < 2) return Promise.resolve();
-
-	const startFrame = frames[0];
+	const [startFrame] = frames;
 	const endFrame = frames[frames.length - 1];
 
 	return new Promise((resolve) => {
-		gsap.fromTo(
-			element,
-			startFrame,
-			{
-				...endFrame,
-				duration: duration / 1000,
-				ease: "power1.inOut",
-				overwrite: "auto",
-				onComplete: () => {
-					resolve();
-				}
-			}
-		);
+		const animationOptions = {
+			...endFrame,
+			duration: duration / 1000,
+			ease: "power3.out",
+			overwrite: "auto",
+			clearProps: options.clearProps || Object.keys(endFrame).join(","),
+			onComplete: resolve,
+			onInterrupt: resolve
+		};
+
+		if (options.fromCurrent) {
+			gsap.to(element, animationOptions);
+		} else {
+			gsap.fromTo(element, startFrame, animationOptions);
+		}
 	});
 }
 
@@ -569,14 +577,7 @@ function createMindspaceCard(mindspace) {
     card.classList.toggle("favorite", Boolean(mindspace.favorite));
     const link = createMindspaceLink(mindspace);
     const name = link.querySelector("span");
-    const nameViewport = document.createElement("span");
-    nameViewport.className = "mindspace-name";
-    const nameTrack = document.createElement("span");
-    nameTrack.className = "mindspace-name-track";
-    name.className = "mindspace-name-text";
-    name.replaceWith(nameViewport);
-    nameViewport.append(nameTrack);
-    nameTrack.append(name);
+    name.className = "mindspace-name";
     card.append(link);
 
     const actions = document.createElement("div");
@@ -634,38 +635,6 @@ function createMindspaceCard(mindspace) {
     return card;
 }
 
-function updateMindspaceNameAnimations() {
-    main.querySelectorAll(".mindspace-name").forEach((viewport) => {
-        const track = viewport.querySelector(".mindspace-name-track");
-        const name = track.querySelector(".mindspace-name-text");
-        const duplicate = track.querySelector(".mindspace-name-copy");
-        const nameWidth = name.getBoundingClientRect().width - parseFloat(getComputedStyle(name).paddingRight);
-        const viewportWidth = viewport.getBoundingClientRect().width;
-        const shouldAnimate = !reducedMindspaceMotion.matches &&
-            viewportWidth > 0 &&
-            nameWidth > viewportWidth;
-
-        if (shouldAnimate && !duplicate) {
-            const copy = name.cloneNode(true);
-            copy.classList.add("mindspace-name-copy");
-            copy.setAttribute("aria-hidden", "true");
-            track.append(copy);
-        } else if (!shouldAnimate && duplicate) {
-            duplicate.remove();
-        }
-        viewport.classList.toggle("is-marquee", shouldAnimate);
-        if (shouldAnimate) {
-            viewport.style.setProperty("--mindspace-marquee-duration", `${Math.max(6, (nameWidth + 24) / 40)}s`);
-        } else {
-            viewport.style.removeProperty("--mindspace-marquee-duration");
-        }
-    });
-}
-
-new ResizeObserver(updateMindspaceNameAnimations).observe(main);
-reducedMindspaceMotion.addEventListener("change", updateMindspaceNameAnimations);
-document.fonts.ready.then(updateMindspaceNameAnimations);
-
 function captureMindspaceCardPositions() {
     return new Map(Array.from(main.querySelectorAll(".mindspace-card")).map((card) => {
         const link = card.querySelector(".mindspace");
@@ -719,7 +688,6 @@ async function setMindspaceSectionOpen(toggle, items, isOpen) {
             { height: "0px", opacity: 0, transform: "translateY(-4px)" },
             { height: `${targetHeight}px`, opacity: 1, transform: "translateY(0)" }
         ], motionStandardDuration);
-        updateMindspaceNameAnimations();
         return;
     }
 
@@ -773,7 +741,6 @@ function renderMindspaces() {
         main.append(section);
     });
 
-    updateMindspaceNameAnimations();
     if (mindspaceSearchToggle.getAttribute("aria-expanded") === "true") {
         renderMindspaceSearchResults();
     }
@@ -925,6 +892,7 @@ function queueSidebarPageTransition(target, restoreFocusTarget = null) {
 
         if (sidebarPageTarget !== target) return;
         incoming.hidden = false;
+        updateSidebarClipping();
         await getMotionAnimation(incoming, [
             { opacity: 0, transform: `translateX(${isSecondaryPage ? "10px" : "-10px"})` },
             { opacity: 1, transform: "translateX(0)" }
@@ -1118,6 +1086,39 @@ function removeMindspaceIdFromRecentIds(id) {
     localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
 }
 
+function normalizeDocumentEditorRootLine(editor) {
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount || !selection.isCollapsed ||
+        !editor.contains(selection.anchorNode)) return;
+
+    const isInline = (node) => node && (node.nodeType === Node.TEXT_NODE ||
+        (node.nodeType === Node.ELEMENT_NODE && !["BR", "DIV", "P", "OL", "UL"].includes(node.tagName)));
+    const anchor = selection.anchorNode;
+    const offset = selection.anchorOffset;
+    let node = anchor;
+    if (node === editor) {
+        node = isInline(editor.childNodes[offset - 1])
+            ? editor.childNodes[offset - 1]
+            : editor.childNodes[offset];
+    } else {
+        while (node && node.parentNode !== editor) node = node.parentNode;
+    }
+    if (!isInline(node)) return;
+
+    let first = node;
+    while (isInline(first.previousSibling)) first = first.previousSibling;
+    const nodes = [];
+    for (let current = first; isInline(current); current = current.nextSibling) nodes.push(current);
+    if (!/^\s*(?:-|\d+\.)/.test(nodes.map((child) => child.textContent).join(""))) return;
+
+    const start = Array.prototype.indexOf.call(editor.childNodes, first);
+    const line = document.createElement("div");
+    editor.insertBefore(line, first);
+    line.append(...nodes);
+    if (line.nextSibling && line.nextSibling.nodeName === "BR") line.nextSibling.remove();
+    selection.collapse(anchor === editor ? line : anchor, anchor === editor ? offset - start : offset);
+}
+
 function getDocumentEditorLine(editor) {
     const selection = window.getSelection();
     if (!selection || !selection.rangeCount || !selection.isCollapsed ||
@@ -1158,6 +1159,82 @@ function replaceDocumentEditorNodeWithEmptyLine(node) {
     line.append(document.createElement("br"));
     node.replaceWith(line);
     placeDocumentEditorCaret(line);
+    return line;
+}
+
+function exitDocumentEditorList(item, editor) {
+    let list = item.parentElement;
+    let rootList = list;
+    while (rootList.parentElement && rootList.parentElement.tagName === "LI") {
+        rootList = rootList.parentElement.parentElement;
+    }
+    const rootParent = rootList.parentNode;
+    const nextNode = rootList.nextSibling;
+    const previousItem = item.previousElementSibling;
+    const canNestBullet = list.tagName === "OL" && list.parentElement === editor &&
+        previousItem && !item.nextElementSibling;
+    let splitAt = item;
+    let trailingList = null;
+
+    while (list && (list.tagName === "OL" || list.tagName === "UL")) {
+        const parentItem = list.parentElement;
+        const trailingItems = Array.from(list.children).slice(
+            Array.prototype.indexOf.call(list.children, splitAt) + 1
+        );
+        const nextList = list.cloneNode(false);
+        if (list.tagName === "OL") {
+            nextList.start = list.start + Array.prototype.indexOf.call(list.children, splitAt) +
+                (trailingList || splitAt === item ? 0 : 1);
+        }
+        if (trailingList) {
+            const continuation = splitAt.cloneNode(false);
+            continuation.append(trailingList);
+            nextList.append(continuation);
+        }
+        nextList.append(...trailingItems);
+        trailingList = nextList.children.length ? nextList : null;
+
+        if (splitAt === item) item.remove();
+        if (!list.children.length) list.remove();
+
+        if (!parentItem || parentItem.tagName !== "LI") break;
+        splitAt = parentItem;
+        list = parentItem.parentElement;
+    }
+
+    const line = document.createElement("div");
+    line.append(document.createElement("br"));
+    rootParent.insertBefore(line, nextNode);
+    if (trailingList) line.after(trailingList);
+    placeDocumentEditorCaret(line);
+    return canNestBullet ? { line, parentItem: previousItem } : null;
+}
+
+function continueDocumentEditorOrderedList(item, editor) {
+    const list = item.parentElement;
+    const parentItem = list.parentElement;
+    const orderedList = parentItem && parentItem.parentElement;
+    if (list.tagName !== "UL" || !parentItem || parentItem.tagName !== "LI" ||
+        !orderedList || orderedList.tagName !== "OL") return false;
+
+    const nextItem = document.createElement("li");
+    nextItem.append(document.createElement("br"));
+    if (!item.nextElementSibling && list === parentItem.lastElementChild) {
+        item.remove();
+        if (!list.children.length) list.remove();
+        parentItem.after(nextItem);
+    } else {
+        const nextNumber = orderedList.start +
+            Array.prototype.indexOf.call(orderedList.children, parentItem) + 1;
+        exitDocumentEditorList(item, editor);
+        const line = getDocumentEditorLine(editor);
+        const nextList = document.createElement("ol");
+        nextList.start = nextNumber;
+        nextList.append(nextItem);
+        line.replaceWith(nextList);
+    }
+    placeDocumentEditorCaret(nextItem);
+    return true;
 }
 
 function insertDocumentEditorIndent(editor, editorState) {
@@ -1196,31 +1273,66 @@ function removeDocumentEditorIndent(editor, editorState) {
     return true;
 }
 
-function convertDocumentEditorLineToList(line) {
+function convertDocumentEditorLineToList(line, editorState) {
     const text = line.textContent;
     if (/[\r\n]/.test(text)) return;
 
-    if (/^\s*(?:-|\d+\.)\s*$/.test(text)) return;
+    const nesting = editorState.listNesting;
+    const nestedBullet = nesting && nesting.line === line &&
+        nesting.parentItem.isConnected && line.previousElementSibling === nesting.parentItem.parentElement;
+    if (/^\s*-\s*$/.test(text) && !nestedBullet) return;
 
     const bulletMatch = text.match(/^\s*-(?:\s+)?/);
     const orderedMatch = text.match(/^\s*(\d+)\.\s*/);
     const match = bulletMatch || orderedMatch;
     if (!match) return null;
 
+    const selection = window.getSelection();
+    const caretRange = document.createRange();
+    caretRange.selectNodeContents(line);
+    caretRange.setEnd(selection.anchorNode, selection.anchorOffset);
+    const caretOffset = Math.max(0, caretRange.toString().length - match[0].length);
     const list = document.createElement(bulletMatch ? "ul" : "ol");
     if (orderedMatch) list.start = Number.parseInt(orderedMatch[1], 10);
 
     const item = document.createElement("li");
     const content = text.slice(match[0].length);
     if (content) {
-        item.textContent = content;
+        const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+        let remaining = match[0].length;
+        let textNode = walker.nextNode();
+        while (textNode && remaining) {
+            const length = Math.min(remaining, textNode.length);
+            textNode.deleteData(0, length);
+            remaining -= length;
+            textNode = walker.nextNode();
+        }
+        item.append(...line.childNodes);
     } else {
-        return null;
+        item.append(document.createElement("br"));
+        editorState.pendingListSpace = item;
     }
 
     list.append(item);
-    line.replaceWith(list);
-    placeDocumentEditorCaret(item);
+    if (bulletMatch && nestedBullet) {
+        nesting.parentItem.append(list);
+        line.remove();
+    } else {
+        line.replaceWith(list);
+    }
+    editorState.listNesting = null;
+    if (content) {
+        const walker = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+        let remaining = caretOffset;
+        let textNode = walker.nextNode();
+        while (textNode && remaining > textNode.length) {
+            remaining -= textNode.length;
+            textNode = walker.nextNode();
+        }
+        if (textNode) selection.collapse(textNode, remaining);
+    } else {
+        placeDocumentEditorCaret(item);
+    }
     return item;
 }
 
@@ -1238,18 +1350,26 @@ function handleDocumentEditorKeydown(editor, event, editorState) {
         }
     }
 
-    if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey ||
+        event.isComposing) return;
+    handleDocumentEditorEnter(editor, event, editorState);
+}
+
+function handleDocumentEditorEnter(editor, event, editorState) {
     editorState.tabIndentations = [];
 
+    normalizeDocumentEditorRootLine(editor);
     const listItem = getDocumentEditorListItem(editor);
     if (listItem && !listItem.textContent.trim()) {
-        const list = listItem.parentElement;
-        const items = list && Array.from(list.children);
-        if (items && items.every((item) => item.tagName === "LI" && !item.textContent.trim())) {
-            event.preventDefault();
-            replaceDocumentEditorNodeWithEmptyLine(list);
-            return;
+        event.preventDefault();
+        if (continueDocumentEditorOrderedList(listItem, editor)) {
+            editorState.listNesting = null;
+            editorState.pendingListSpace = null;
+        } else {
+            editorState.listNesting = exitDocumentEditorList(listItem, editor);
         }
+        editor.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
     }
 
     const line = getDocumentEditorLine(editor);
@@ -1257,11 +1377,21 @@ function handleDocumentEditorKeydown(editor, event, editorState) {
 
     event.preventDefault();
     replaceDocumentEditorNodeWithEmptyLine(line);
+    editorState.listNesting = null;
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function handleDocumentEditorInput(editor) {
+function handleDocumentEditorInput(editor, editorState) {
+    normalizeDocumentEditorRootLine(editor);
     const line = getDocumentEditorLine(editor);
-    if (line) convertDocumentEditorLineToList(line);
+    if (editorState.pendingListSpace && editorState.pendingListSpace.textContent) {
+        editorState.pendingListSpace = null;
+    }
+    if (editorState.listNesting && (editorState.listNesting.line !== line ||
+        !/^\s*(?:-|$)/.test(line.textContent))) {
+        editorState.listNesting = null;
+    }
+    if (line) convertDocumentEditorLineToList(line, editorState);
 }
 
 function confirmMindspaceDeletion() {
@@ -1650,7 +1780,7 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
     editor.setAttribute("role", "textbox");
     editor.setAttribute("aria-multiline", "true");
     editor.setAttribute("aria-label", `Textdokument für ${name}`);
-    const editorState = { tabIndentations: [] };
+    const editorState = { tabIndentations: [], listNesting: null, pendingListSpace: null };
     if (content) {
         editor.innerHTML = sanitizeMindspaceContent(content);
     } else {
@@ -1676,10 +1806,23 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
 
     editor.addEventListener("input", () => {
         editorState.tabIndentations = [];
-        handleDocumentEditorInput(editor);
+        handleDocumentEditorInput(editor, editorState);
         if (mindspace) scheduleMindspaceDocumentSave(mindspace.id, mindspaceDocumentStates.get(mindspace.id));
     });
     editor.addEventListener("keydown", (event) => handleDocumentEditorKeydown(editor, event, editorState));
+    editor.addEventListener("beforeinput", (event) => {
+        if (editorState.pendingListSpace && event.inputType === "insertText") {
+            const skipSpace = event.data === " " &&
+                getDocumentEditorListItem(editor) === editorState.pendingListSpace;
+            editorState.pendingListSpace = null;
+            if (skipSpace) {
+                event.preventDefault();
+                return;
+            }
+        }
+        if (event.inputType !== "insertParagraph" || event.isComposing) return;
+        handleDocumentEditorEnter(editor, event, editorState);
+    });
 
     document.body.classList.add("document-open");
     main.classList.add("document-view");
@@ -1718,6 +1861,13 @@ function showLockedMindspaceDocument(mindspace) {
 
 let routeTransitionInProgress = false;
 
+function animateMainViewEntrance() {
+    return getMotionAnimation(main, [
+        { opacity: 0, transform: "translateY(6px)" },
+        { opacity: 1, transform: "translateY(0)" }
+    ], motionStandardDuration);
+}
+
 async function transitionMainView(renderView) {
     if (routeTransitionInProgress) return;
 
@@ -1728,10 +1878,7 @@ async function transitionMainView(renderView) {
             { opacity: 0, transform: "translateY(-6px)" }
         ], motionMicroDuration);
         renderView();
-        await getMotionAnimation(main, [
-            { opacity: 0, transform: "translateY(6px)" },
-            { opacity: 1, transform: "translateY(0)" }
-        ], motionStandardDuration);
+        await animateMainViewEntrance();
     } finally {
         routeTransitionInProgress = false;
     }
@@ -1880,49 +2027,77 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     updateMindspaceEditPlacement();
     document.title = `${mindspace.name} - MindSpace`;
 
-    if (operationCount === 0) return Promise.resolve();
+    if (operationCount === 0 || reducedMindspaceMotion.matches) {
+        animation.innerHTML = targetContent;
+        return Promise.resolve();
+    }
 
     const duration = Math.min(1400, Math.max(200, operationCount * 12));
+    const highlightDuration = 0.35;
+    const animationProgress = { value: 0 };
+    const highlightColor = getComputedStyle(animation)
+        .getPropertyValue("--character-highlight-color")
+        .trim();
 
     return new Promise((resolve) => {
-        const startedAt = performance.now();
         let changedCount = 0;
 
-        function animateFrame(timestamp) {
-            const progress = Math.min(1, (timestamp - startedAt) / duration);
-            const targetCount = Math.ceil(progress * operationCount);
-            const changedRuns = new Set();
-            while (changedCount < targetCount) {
-                const run = operations[changedCount];
-                run.changedCount++;
-                changedRuns.add(run);
-                changedCount++;
-            }
-            changedRuns.forEach((run) => {
-                const transition = run.transition;
-                const updatedCharacters = [];
-                for (let index = 0; index < run.length; index++) {
-                    const characterIndex = run.offset + index;
-                    const isChanged = direction === "rtl"
-                        ? index >= run.length - run.changedCount
-                        : index < run.changedCount;
-                    updatedCharacters.push(isChanged
-                        ? transition.targetCharacters[characterIndex] || ""
-                        : transition.sourceCharacters[characterIndex] || "");
-                }
-                run.element.textContent = updatedCharacters.join("");
-                run.element.classList.add("character-changed");
-            });
-
-            if (changedCount === operationCount) {
+        const timeline = gsap.timeline({
+            onComplete: () => {
                 animation.innerHTML = targetContent;
                 resolve();
-            } else {
-                window.requestAnimationFrame(animateFrame);
+            },
+            onInterrupt: resolve
+        });
+        timeline.to(animationProgress, {
+            value: operationCount,
+            duration: duration / 1000,
+            ease: "none",
+            onUpdate: () => {
+                const targetCount = Math.ceil(animationProgress.value);
+                const changedRuns = new Set();
+                const newlyChangedRuns = new Set();
+                while (changedCount < targetCount) {
+                    const run = operations[changedCount];
+                    if (run.changedCount === 0) newlyChangedRuns.add(run);
+                    run.changedCount++;
+                    changedRuns.add(run);
+                    changedCount++;
+                }
+                changedRuns.forEach((run) => {
+                    const transition = run.transition;
+                    const updatedCharacters = [];
+                    for (let index = 0; index < run.length; index++) {
+                        const characterIndex = run.offset + index;
+                        const isChanged = direction === "rtl"
+                            ? index >= run.length - run.changedCount
+                            : index < run.changedCount;
+                        updatedCharacters.push(isChanged
+                            ? transition.targetCharacters[characterIndex] || ""
+                            : transition.sourceCharacters[characterIndex] || "");
+                    }
+                    run.element.textContent = updatedCharacters.join("");
+                });
+                newlyChangedRuns.forEach((run) => {
+                    run.element.classList.add("character-changed");
+                    const textColor = getComputedStyle(run.element).color;
+                    gsap.fromTo(run.element, {
+                        color: highlightColor,
+                        opacity: 0.9,
+                        y: 3
+                    }, {
+                        color: textColor,
+                        opacity: 1,
+                        y: 0,
+                        duration: highlightDuration,
+                        ease: "power1.inOut",
+                        overwrite: "auto",
+                        clearProps: "color,opacity,transform"
+                    });
+                });
             }
-        }
-
-        window.requestAnimationFrame(animateFrame);
+        });
+        timeline.to({}, { duration: highlightDuration });
     });
 }
 
@@ -1999,6 +2174,7 @@ async function initializeMindspaces() {
         showMindspaceDocument(openedMindspace, unlocked.content);
         mindspaceEditWrapper.hidden = false;
         startMindspaceIdleTimer(openedMindspace.id);
+        await animateMainViewEntrance();
         return;
     }
 
@@ -2526,9 +2702,13 @@ const mainNav = document.getElementById("main-nav");
 const sidebarResizeHandle = document.getElementById("sidebar-resize-handle");
 const pageLayout = document.querySelector(".page-layout");
 const sidebarResizeThreshold = 40;
+const sidebarSnapCloseThreshold = 180;
+const sidebarSnapOpenThreshold = 80;
+const sidebarSubpageBackThreshold = 60;
 const sidebarClipRowSelector = ".sidebar-action-button, .sidebar-dropdown-toggle, a";
 let sidebarResizeState = null;
 let sidebarSnapbackTimer = null;
+let sidebarSubpageSnapFrame = null;
 let previousNavigationMode = null;
 let sidebarExpandedForFunction = false;
 
@@ -2576,7 +2756,39 @@ function clearSidebarSnapback() {
         window.clearTimeout(sidebarSnapbackTimer);
         sidebarSnapbackTimer = null;
     }
-    pageLayout.classList.remove("sidebar-snapback");
+    if (sidebarSubpageSnapFrame !== null) {
+        window.cancelAnimationFrame(sidebarSubpageSnapFrame);
+        sidebarSubpageSnapFrame = null;
+        closeSidebarSubpageAtThreshold();
+    }
+    pageLayout.classList.remove("sidebar-snapback", "sidebar-resize-snapback");
+}
+
+function closeSidebarSubpageAtThreshold() {
+    if (
+        sidebarPageTarget === "navigation" ||
+        mainNav.getBoundingClientRect().width > sidebarSubpageBackThreshold
+    ) return;
+
+    const backTargets = {
+        settings: sidebarSettingsToggle,
+        friends: sidebarFriendsToggle,
+        notifications: sidebarNotificationsToggle,
+        recent: recentMindspacesToggle
+    };
+    sidebarExpandedForFunction = false;
+    if (sidebarPageTarget === "settings") {
+        setSidebarDropdownOpen(mindspaceBackupToggle, mindspaceBackupMenu, false);
+    }
+    queueSidebarPageTransition("navigation", backTargets[sidebarPageTarget]);
+}
+
+function watchSidebarSubpageSnap() {
+    sidebarSubpageSnapFrame = null;
+    closeSidebarSubpageAtThreshold();
+    if (sidebarPageTarget !== "navigation" && pageLayout.classList.contains("sidebar-snapback")) {
+        sidebarSubpageSnapFrame = window.requestAnimationFrame(watchSidebarSubpageSnap);
+    }
 }
 
 function isSidebarFunctionOpen() {
@@ -2617,16 +2829,19 @@ function finishSidebarResize(shouldCommit) {
     if (!sidebarResizeState) return;
 
     const { pointerId, startCollapsed, width } = sidebarResizeState;
-    const targetCollapsed = shouldCommit ? width <= sidebarResizeThreshold : startCollapsed;
-    const targetWidth = targetCollapsed && !document.body.classList.contains("sidebar-subpage-open")
-        ? 40
-        : 220;
+    const renderedWidth = mainNav.getBoundingClientRect().width;
+    const targetCollapsed = shouldCommit
+        ? startCollapsed
+            ? renderedWidth < sidebarSnapOpenThreshold
+            : renderedWidth <= sidebarSnapCloseThreshold
+        : startCollapsed;
+    const targetWidth = targetCollapsed ? 40 : 220;
     const shouldAnimate = Math.abs(width - targetWidth) > 1;
     sidebarResizeState = null;
 
     clearSidebarSnapback();
     if (shouldAnimate) {
-        pageLayout.classList.add("sidebar-snapback");
+        pageLayout.classList.add("sidebar-snapback", "sidebar-resize-snapback");
     }
 
     pageLayout.style.removeProperty("--mindspace-sidebar-width");
@@ -2636,6 +2851,10 @@ function finishSidebarResize(shouldCommit) {
 
     if (shouldAnimate) {
         sidebarSnapbackTimer = window.setTimeout(clearSidebarSnapback, 220);
+    }
+
+    if (shouldCommit && targetCollapsed && sidebarPageTarget !== "navigation") {
+        watchSidebarSubpageSnap();
     }
 
     if (sidebarResizeHandle.hasPointerCapture(pointerId)) {
@@ -2670,10 +2889,17 @@ sidebarResizeHandle.addEventListener("pointermove", (event) => {
         Math.min(220, sidebarResizeState.startWidth + event.clientX - sidebarResizeState.startX)
     );
 
+    if (currentWidth < sidebarResizeState.width && mindspaceSearchWrapper.classList.contains("is-open")) {
+        sidebarExpandedForFunction = false;
+        closeMindspaceSearch();
+    }
+
     pageLayout.style.setProperty("--mindspace-sidebar-width", `${currentWidth}px`);
     document.body.classList.toggle("sidebar-collapsed", currentWidth <= sidebarResizeThreshold);
     sidebarResizeState.width = currentWidth;
     updateSidebarClipping();
+
+    closeSidebarSubpageAtThreshold();
 });
 
 sidebarResizeHandle.addEventListener("pointerup", (event) => {
@@ -2889,6 +3115,8 @@ document.addEventListener("click", (event) => {
     const occurredWithin = (selector) => eventPath.some((element) =>
         element instanceof Element && element.matches(selector)
     );
+
+    if (occurredWithin("#sidebar-resize-handle")) return;
 
     if (!occurredWithin(".mindspace-card")) closeMindspaceActionMenus();
     if (!occurredWithin(".mindspace-edit-wrapper")) closeMindspaceEditMenu();
