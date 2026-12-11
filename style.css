@@ -86,6 +86,23 @@ main{
     padding: 12px 0;
 }
 
+.account-sync-status{
+    box-sizing: border-box;
+    flex: 0 0 100%;
+    width: 100%;
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid rgba(128, 128, 128, 0.55);
+    border-radius: var(--mindspace-control-radius);
+    font-size: 0.9rem;
+    font-weight: 400;
+    line-height: 1.4;
+}
+
+.account-sync-status.is-prf-limitation{
+    border-left-width: 3px;
+}
+
 .mindspace-section{
     flex: 0 0 100%;
     min-width: 0;
@@ -384,6 +401,7 @@ body.dark-mode #mindspace-actions-backdrop{
 
 #delete-confirmation::backdrop,
 #backup-confirmation::backdrop,
+#account-prototype-dialog::backdrop,
 #private-password-dialog::backdrop,
 #favorite-icon-dialog::backdrop{
     background-color: rgba(0, 0, 0, 0.55);
@@ -393,6 +411,7 @@ body.dark-mode #mindspace-actions-backdrop{
 
 #delete-confirmation.is-open::backdrop,
 #backup-confirmation.is-open::backdrop,
+#account-prototype-dialog.is-open::backdrop,
 #private-password-dialog.is-open::backdrop,
 #favorite-icon-dialog.is-open::backdrop{
     opacity: 1;
@@ -400,6 +419,28 @@ body.dark-mode #mindspace-actions-backdrop{
 
 .popup-dialog p{
     margin: 0 0 24px;
+}
+
+#account-prototype-title{
+    margin: 0 0 16px;
+    font-size: var(--mindspace-navigation-font-size);
+}
+
+#account-prototype-steps{
+    margin: 0 0 24px;
+    padding-left: 22px;
+    font-size: 0.9rem;
+    font-weight: 400;
+    line-height: 1.4;
+}
+
+#account-prototype-steps li + li{
+    margin-top: 8px;
+}
+
+.account-prototype-disclaimer{
+    font-size: 0.8rem;
+    font-weight: 400;
 }
 
 #favorite-icon-title{
@@ -1207,6 +1248,43 @@ body.sidebar-collapsed #main-nav #logo{
 .sidebar-settings-actions{
     display: grid;
     gap: 4px;
+}
+
+.account-preview{
+    display: grid;
+    gap: 4px;
+}
+
+.account-preview h2{
+    margin: 8px 10px 0;
+    font-size: 0.95rem;
+}
+
+.account-preview-note{
+    margin: 4px 10px;
+    font-size: 0.8rem;
+    font-weight: 400;
+    line-height: 1.35;
+}
+
+.account-preview-actions{
+    display: grid;
+    gap: 4px;
+}
+
+#main-nav .account-preview-actions .sidebar-action-button{
+    flex-wrap: wrap;
+    overflow: visible;
+    white-space: normal;
+}
+
+#main-nav .account-preview-actions .sidebar-action-button > span{
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#main-nav .account-preview-actions .sidebar-action-button::after{
+    display: none;
 }
 
 #sidebar-friends-list,

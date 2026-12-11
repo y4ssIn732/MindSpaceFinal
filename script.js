@@ -1,3 +1,5 @@
+import { createLocalMindspaceRepository } from "./mindspace-repository.js";
+
 const themeToggle = document.getElementById("theme-toggle");
 const themeIcon = themeToggle.querySelector("i");
 const isDarkModeOnLoad = localStorage.getItem("theme") === "dark";
@@ -14,6 +16,12 @@ const mainNavigationPage = document.getElementById("main-navigation-page");
 const sidebarSettingsPage = document.getElementById("sidebar-settings-page");
 const sidebarSettingsToggle = document.getElementById("sidebar-settings-toggle");
 const sidebarSettingsBack = document.getElementById("sidebar-settings-back");
+const accountSyncStatus = document.getElementById("account-sync-status");
+const accountPasskeyPreview = document.getElementById("account-passkey-preview");
+const accountRecoverySetupPreview = document.getElementById("account-recovery-setup-preview");
+const accountRecoveryRestorePreview = document.getElementById("account-recovery-restore-preview");
+const accountPrfPreview = document.getElementById("account-prf-preview");
+const accountPrfPreviewLabel = document.getElementById("account-prf-preview-label");
 const sidebarFriendsPage = document.getElementById("sidebar-friends-page");
 const sidebarFriendsToggle = document.getElementById("sidebar-friends-toggle");
 const sidebarFriendsBack = document.getElementById("sidebar-friends-back");
@@ -32,6 +40,10 @@ const mindspaceSearchClear = document.getElementById("mindspace-search-clear");
 const mindspaceSearchResults = document.getElementById("mindspace-search-results");
 const deleteConfirmation = document.getElementById("delete-confirmation");
 const backupConfirmation = document.getElementById("backup-confirmation");
+const accountPrototypeDialog = document.getElementById("account-prototype-dialog");
+const accountPrototypeTitle = document.getElementById("account-prototype-title");
+const accountPrototypeMessage = document.getElementById("account-prototype-message");
+const accountPrototypeSteps = document.getElementById("account-prototype-steps");
 const favoriteIconDialog = document.getElementById("favorite-icon-dialog");
 const favoriteIconOptions = document.getElementById("favorite-icon-options");
 const favoriteIconError = document.getElementById("favorite-icon-error");
@@ -60,7 +72,7 @@ const privatePasswordMessage = document.getElementById("private-password-message
 const privatePasswordError = document.getElementById("private-password-error");
 const recentMindspacesStorageKey = "recentMindspaces";
 const recentMindspacesLimit = 8;
-const mindspacesStorageKey = "mindspaces";
+const mindspaceRepository = createLocalMindspaceRepository(localStorage);
 const mindspaceIdleLockDelay = 60 * 1000;
 const sidebarDropdownAnimationDuration = 220;
 const sidebarDropdownCloseTimers = new WeakMap();
@@ -185,7 +197,8 @@ function lockPageScrollForModal() {
 }
 
 function unlockPageScrollForModal() {
-    if (deleteConfirmation.open || backupConfirmation.open || privatePasswordDialog.open || favoriteIconDialog.open) return;
+    if (deleteConfirmation.open || backupConfirmation.open || accountPrototypeDialog.open ||
+        privatePasswordDialog.open || favoriteIconDialog.open) return;
 
     document.documentElement.classList.remove("modal-open");
     document.body.classList.remove("modal-open");
@@ -196,7 +209,8 @@ function unlockPageScrollForModal() {
 }
 
 function updateModalViewport() {
-    if (!deleteConfirmation.open && !backupConfirmation.open && !privatePasswordDialog.open && !favoriteIconDialog.open) return;
+    if (!deleteConfirmation.open && !backupConfirmation.open && !accountPrototypeDialog.open &&
+        !privatePasswordDialog.open && !favoriteIconDialog.open) return;
 
     const viewport = window.visualViewport;
     const viewportTop = viewport ? viewport.offsetTop : 0;
@@ -279,14 +293,61 @@ function getMotionAnimation(element, frames, duration, options = {}) {
 	});
 }
 
-[deleteConfirmation, backupConfirmation, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
+const accountPrototypeFlows = {
+    passkey: {
+        title: "Passkey sign-in preview",
+        message: "In the connected version, the browser would ask the platform authenticator to verify you. This preview does not call WebAuthn or create an account.",
+        steps: [
+            "The server provides a one-time challenge.",
+            "Your passkey proves account ownership without sending a device password.",
+            "The authenticated account would then load its own MindSpaces."
+        ]
+    },
+    recoverySetup: {
+        title: "Recovery key setup preview",
+        message: "A real recovery flow would create a high-entropy key on this device and use it to protect a copy of the private vault key.",
+        steps: [
+            "Save the recovery key somewhere safe; MindSpace must not be able to retrieve it.",
+            "Confirm that it was saved before enabling private-content sync.",
+            "This preview does not generate, display, or store a real key."
+        ]
+    },
+    recoveryRestore: {
+        title: "New-device recovery preview",
+        message: "A real recovery flow would restore private-content access without asking for your device account password.",
+        steps: [
+            "Sign in to your account with a passkey.",
+            "Enter the recovery key to unlock the protected vault key.",
+            "Register a passkey on this device so future unlocks can use its supported secure method.",
+            "This preview does not accept or store recovery keys."
+        ]
+    }
+};
+
+function openAccountPrototypeDialog(flowName) {
+    const flow = accountPrototypeFlows[flowName];
+    if (!flow) throw new Error(`Unknown account preview flow: ${flowName}`);
+
+    accountPrototypeTitle.textContent = flow.title;
+    accountPrototypeMessage.textContent = flow.message;
+    accountPrototypeSteps.replaceChildren(
+        ...flow.steps.map((step) => {
+            const item = document.createElement("li");
+            item.textContent = step;
+            return item;
+        })
+    );
+    showMindspaceModal(accountPrototypeDialog);
+}
+
+[deleteConfirmation, backupConfirmation, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("cancel", (event) => {
         event.preventDefault();
         closeMindspaceModal(dialog, dialog === privatePasswordDialog || dialog === favoriteIconDialog ? "cancel" : "no");
     });
 });
 
-[deleteConfirmation, backupConfirmation, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, accountPrototypeDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("submit", (event) => {
         if (!(event.target instanceof HTMLFormElement) || event.target.method !== "dialog") return;
         event.preventDefault();
@@ -295,10 +356,7 @@ function getMotionAnimation(element, frames, duration, options = {}) {
 });
 
 function getMindspaces() {
-    const storedMindspaces = localStorage.getItem(mindspacesStorageKey);
-    if (!storedMindspaces) return [];
-
-    const mindspaces = JSON.parse(storedMindspaces);
+    const mindspaces = mindspaceRepository.getSnapshot();
     if (!Array.isArray(mindspaces) || mindspaces.some((mindspace) => !isValidMindspace(mindspace))) {
         throw new Error("Stored MindSpaces must be an array of valid MindSpaces.");
     }
@@ -455,8 +513,8 @@ function sanitizeMindspaceContent(content) {
     return container.innerHTML;
 }
 
-function saveMindspaces(mindspaces) {
-    localStorage.setItem(mindspacesStorageKey, JSON.stringify(mindspaces));
+async function saveMindspaces(mindspaces) {
+    await mindspaceRepository.replaceAll(mindspaces);
 }
 
 function createMindspaceBackup() {
@@ -524,7 +582,7 @@ async function restoreMindspaceBackup(file) {
         if (!(await confirmBackupRestore())) return;
         if (mindspaceId !== null) await flushMindspaceDocumentSave(mindspaceId);
 
-        saveMindspaces(backup.mindspaces);
+        await saveMindspaces(backup.mindspaces);
         localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(backup.recentMindspaceIds));
         if (backup.theme) localStorage.setItem("theme", backup.theme);
         else localStorage.removeItem("theme");
@@ -1460,7 +1518,7 @@ async function promptToUnlockMindspace(mindspace) {
                 const storedMindspace = mindspaces.find((item) => item.id === mindspace.id);
                 if (storedMindspace) {
                     storedMindspace.privateContent = mindspace.privateContent;
-                    saveMindspaces(mindspaces);
+                    await saveMindspaces(mindspaces);
                 }
             }
             return decryptedContent !== null;
@@ -1542,7 +1600,7 @@ async function migrateLegacyPrivateMindspaces() {
         }
     }
 
-    if (changed) saveMindspaces(mindspaces);
+    if (changed) await saveMindspaces(mindspaces);
 }
 
 async function verifyMindspacePassword(mindspace) {
@@ -1572,7 +1630,7 @@ async function persistMindspaceDocument(mindspaceId, state) {
         mindspace.content = content;
     }
 
-    saveMindspaces(mindspaces);
+    await saveMindspaces(mindspaces);
 }
 
 function enqueueMindspaceDocumentSave(mindspaceId, state) {
@@ -1831,7 +1889,7 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
     const titleRow = document.createElement("div");
     titleRow.className = "document-title-row";
     titleRow.append(title);
-    main.replaceChildren(titleRow, saveStatus, editor);
+    main.replaceChildren(accountSyncStatus, titleRow, saveStatus, editor);
     updateMindspaceEditPlacement();
     document.title = `${name} - MindSpace`;
 }
@@ -1856,7 +1914,7 @@ function showLockedMindspaceDocument(mindspace) {
     const titleRow = document.createElement("div");
     titleRow.className = "document-title-row";
     titleRow.append(title);
-    main.replaceChildren(titleRow, encryptedText);
+    main.replaceChildren(accountSyncStatus, titleRow, encryptedText);
     updateMindspaceEditPlacement();
     document.title = `${mindspace.name} - MindSpace`;
 }
@@ -1890,7 +1948,7 @@ function showMindspaceHome() {
     mindspaceId = null;
     document.body.classList.remove("document-open");
     main.classList.remove("document-view");
-    main.replaceChildren(addControl);
+    main.replaceChildren(accountSyncStatus, addControl);
     renderMindspaces();
     document.title = "MindSpace";
 }
@@ -1967,7 +2025,7 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     const titleRow = document.createElement("div");
     titleRow.className = "document-title-row";
     titleRow.append(title);
-    main.replaceChildren(titleRow, animation);
+    main.replaceChildren(accountSyncStatus, titleRow, animation);
     updateMindspaceEditPlacement();
     document.title = `${mindspace.name} - MindSpace`;
 
@@ -2134,6 +2192,7 @@ let mindspaceId = mindspaceSearchParams.get("mindspaceId");
 const legacyMindspaceName = mindspaceSearchParams.get("mindspace");
 
 async function initializeMindspaces() {
+    await mindspaceRepository.initialize();
     await migrateLegacyPrivateMindspaces();
     renderRecentMindspaces();
 
@@ -2264,14 +2323,14 @@ function startInlineRename(link, mindspace) {
     input.addEventListener("input", () => {
         input.style.width = `${Math.max(input.placeholder.length, input.value.length) + 1}ch`;
     });
-    input.addEventListener("keydown", (event) => {
+    input.addEventListener("keydown", async (event) => {
         if (event.key === "Enter") {
             event.preventDefault();
             const mindspaces = getMindspaces();
             const selectedMindspace = mindspaces.find((item) => item.id === renamingMindspaceId);
             const newName = input.value.trim();
             if (selectedMindspace && newName) selectedMindspace.name = newName;
-            if (selectedMindspace) saveMindspaces(mindspaces);
+            if (selectedMindspace) await saveMindspaces(mindspaces);
 
             renamingMindspaceId = null;
             renamingLink = null;
@@ -2303,7 +2362,7 @@ async function handleOpenedMindspaceEdit(mode) {
 
     if (mode === "favorite") {
         mindspace.favorite = !mindspace.favorite;
-        saveMindspaces(mindspaces);
+        await saveMindspaces(mindspaces);
         const title = main.querySelector(".document-title");
         if (title) updateOpenedMindspaceTitle(title, mindspace);
         setMindspaceEditMode(null);
@@ -2312,7 +2371,7 @@ async function handleOpenedMindspaceEdit(mode) {
             setMindspaceEditMode(null);
             return;
         }
-        saveMindspaces(mindspaces);
+        await saveMindspaces(mindspaces);
         const title = main.querySelector(".document-title");
         if (title) updateOpenedMindspaceTitle(title, mindspace);
         setMindspaceEditMode(null);
@@ -2324,7 +2383,7 @@ async function handleOpenedMindspaceEdit(mode) {
             return;
         }
         mindspaces.splice(mindspaces.indexOf(mindspace), 1);
-        saveMindspaces(mindspaces);
+        await saveMindspaces(mindspaces);
         removeMindspaceIdFromRecentIds(mindspace.id);
         clearMindspaceIdleTimer();
         await navigateToHome();
@@ -2346,7 +2405,7 @@ function startOpenedMindspaceRename(mindspace) {
     title.replaceWith(input);
     input.focus();
 
-    input.addEventListener("keydown", (event) => {
+    input.addEventListener("keydown", async (event) => {
         if (event.key === "Enter") {
             event.preventDefault();
             const newName = input.value.trim();
@@ -2355,7 +2414,7 @@ function startOpenedMindspaceRename(mindspace) {
                 const selectedMindspace = mindspaces.find((item) => item.id === mindspace.id);
                 if (selectedMindspace) {
                     selectedMindspace.name = newName;
-                    saveMindspaces(mindspaces);
+                    await saveMindspaces(mindspaces);
                     const documentUrl = new URL(window.location.href);
                     documentUrl.searchParams.set("mindspaceId", selectedMindspace.id);
                     documentUrl.searchParams.delete("mindspace");
@@ -2403,7 +2462,7 @@ function openFavoriteIconDialog(mindspace) {
     favoriteIconOptions.querySelector('[aria-pressed="true"]').focus();
 }
 
-favoriteIconOptions.addEventListener("click", (event) => {
+favoriteIconOptions.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-favorite-icon]");
     if (!button) return;
 
@@ -2415,8 +2474,8 @@ favoriteIconOptions.addEventListener("click", (event) => {
             throw new Error("The favorite or selected icon is no longer available.");
         }
         mindspace.favoriteIcon = button.dataset.favoriteIcon;
-        saveMindspaces(mindspaces);
-        renderMindspacesWithMotion(mindspace.id);
+        await saveMindspaces(mindspaces);
+        await renderMindspacesWithMotion(mindspace.id);
         renderRecentMindspaces();
         closeMindspaceModal(favoriteIconDialog, "cancel");
     } catch (error) {
@@ -2461,7 +2520,7 @@ async function applyMindspaceCardAction(action, mindspaceId, link) {
         return;
     }
 
-    saveMindspaces(mindspaces);
+    await saveMindspaces(mindspaces);
     await renderMindspacesWithMotion(mindspaceId, { removed: action === "delete" });
     renderRecentMindspaces();
 }
@@ -2587,7 +2646,7 @@ main.addEventListener("click", async (event) => {
         removeMindspaceIdFromRecentIds(selectedMindspace.id);
     }
 
-    saveMindspaces(mindspaces);
+    await saveMindspaces(mindspaces);
     if (mindspaceEditMode === "favorite" || mindspaceEditMode === "private") {
         setMindspaceEditMode(null);
     }
@@ -2656,7 +2715,7 @@ function dismissEscapeModes(restoreFocus = false) {
 
 nameInput.addEventListener("input", updateMindspaceInputWidth);
 
-nameInput.addEventListener("keydown", (event) => {
+nameInput.addEventListener("keydown", async (event) => {
     if (event.key === "Enter") {
         const name = nameInput.value.trim();
         const isRenaming = Boolean(renamingMindspaceId);
@@ -2678,8 +2737,8 @@ nameInput.addEventListener("keydown", (event) => {
             changedMindspaceId = newMindspace.id;
             collapsedMindspaceSections.delete("other");
         }
-        saveMindspaces(mindspaces);
-        renderMindspacesWithMotion(changedMindspaceId);
+        await saveMindspaces(mindspaces);
+        await renderMindspacesWithMotion(changedMindspaceId);
         resetMindspaceInput();
         if (isRenaming) setMindspaceEditMode(null);
     } else if (event.key === "Escape") {
@@ -2993,6 +3052,20 @@ sidebarSettingsBack.addEventListener("click", () => {
     closeSidebarSettings();
     restoreSidebarAfterFunction();
 });
+accountPasskeyPreview.addEventListener("click", () => openAccountPrototypeDialog("passkey"));
+accountRecoverySetupPreview.addEventListener("click", () => openAccountPrototypeDialog("recoverySetup"));
+accountRecoveryRestorePreview.addEventListener("click", () => openAccountPrototypeDialog("recoveryRestore"));
+accountPrfPreview.addEventListener("click", () => {
+    const showLimitation = accountPrfPreview.getAttribute("aria-pressed") !== "true";
+    accountPrfPreview.setAttribute("aria-pressed", String(showLimitation));
+    accountPrfPreviewLabel.textContent = showLimitation
+        ? "Reset preview"
+        : "Device limit";
+    accountSyncStatus.classList.toggle("is-prf-limitation", showLimitation);
+    accountSyncStatus.textContent = showLimitation
+        ? "Preview: Private MindSpaces would not sync on this device because secure passkey unlocking is unavailable. Public MindSpaces would remain available. No account or sync is active in this prototype."
+        : "Not synced. This preview stores data in this browser and has no connected account or backend.";
+});
 sidebarFriendsToggle.addEventListener("click", openSidebarFriends);
 sidebarFriendsBack.addEventListener("click", () => {
     closeSidebarFriends();
@@ -3083,7 +3156,7 @@ deleteConfirmation.addEventListener("click", (event) => {
     dismissEscapeModes();
 });
 
-[deleteConfirmation, backupConfirmation, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("close", unlockPageScrollForModal);
 });
 
@@ -3112,6 +3185,10 @@ favoriteIconDialog.addEventListener("click", (event) => {
     if (event.target === favoriteIconDialog) closeMindspaceModal(favoriteIconDialog, "cancel");
 });
 
+accountPrototypeDialog.addEventListener("click", (event) => {
+    if (event.target === accountPrototypeDialog) closeMindspaceModal(accountPrototypeDialog, "close");
+});
+
 document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -3121,6 +3198,7 @@ document.addEventListener("click", (event) => {
     );
 
     if (occurredWithin("#sidebar-resize-handle")) return;
+    if (occurredWithin("#account-prototype-dialog")) return;
 
     if (!occurredWithin(".mindspace-card")) closeMindspaceActionMenus();
     if (!occurredWithin(".mindspace-edit-wrapper")) closeMindspaceEditMenu();
@@ -3192,6 +3270,11 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Escape") {
+        if (accountPrototypeDialog.open) {
+            event.preventDefault();
+            closeMindspaceModal(accountPrototypeDialog, "close");
+            return;
+        }
         if (favoriteIconDialog.open) {
             event.preventDefault();
             closeMindspaceModal(favoriteIconDialog, "cancel");
@@ -3228,5 +3311,5 @@ initializeMindspaces().catch((error) => {
     console.error("Could not initialize MindSpaces.", error);
     const message = document.createElement("p");
     message.textContent = "MindSpaces could not be loaded. Check the saved data or browser support, then try again.";
-    main.replaceChildren(message);
+    main.replaceChildren(accountSyncStatus, message);
 });

@@ -1,0 +1,55 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isPublicMindspace(data) {
+      return data.keys().hasAll(['name', 'favorite', 'private'])
+        && data.keys().hasOnly([
+          'name',
+          'favorite',
+          'private',
+          'favoriteIcon',
+          'content'
+        ])
+        && data.name is string
+        && data.favorite is bool
+        && data.private == false
+        && (!data.keys().hasAny(['favoriteIcon'])
+          || data.favoriteIcon in [
+            'star',
+            'heart',
+            'lightning',
+            'sun',
+            'moon-stars',
+            'flower1',
+            'bookmark',
+            'gem'
+          ])
+        && (!data.keys().hasAny(['content']) || data.content is string);
+    }
+
+    match /users/{userId}/mindspaces/{mindspaceId} {
+      allow get: if isOwner(userId)
+        && (!exists(
+          /databases/$(database)/documents/users/$(userId)/mindspaces/$(mindspaceId)
+        ) || isPublicMindspace(resource.data));
+      allow list: if isOwner(userId)
+        && resource.data.private == false;
+      allow create: if isOwner(userId)
+        && isPublicMindspace(request.resource.data);
+      allow update: if isOwner(userId)
+        && isPublicMindspace(resource.data)
+        && isPublicMindspace(request.resource.data);
+      allow delete: if isOwner(userId)
+        && isPublicMindspace(resource.data);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
