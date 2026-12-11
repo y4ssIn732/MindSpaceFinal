@@ -798,6 +798,17 @@ body.document-open .document-editor{
     }
 }
 
+@media (pointer: coarse) and (max-width: 520px), (pointer: coarse) and (max-height: 520px){
+    body.document-open .document-editor{
+        padding: 0;
+        scrollbar-width: none;
+    }
+
+    .document-editor::-webkit-scrollbar{
+        display: none;
+    }
+}
+
 .document-editor ul,
 .document-editor ol{
     margin: 0;
