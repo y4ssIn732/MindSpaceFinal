@@ -20,8 +20,7 @@ export default defineConfig([
             ecmaVersion: "latest",
             sourceType: "script",
             globals: {
-                ...globals.browser,
-                gsap: "readonly"
+                ...globals.browser
             }
         },
         rules: {

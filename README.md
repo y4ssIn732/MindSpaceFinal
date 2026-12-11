@@ -4,6 +4,8 @@
 
 MindSpace is a browser-first notes prototype. Create MindSpaces, edit and format their text, search and favorite them, and protect individual spaces. Changes are saved locally in the current browser; they are not synced between devices. Clearing browser data can remove saved MindSpaces.
 
+Animations use GSAP from jsDelivr. If it cannot be loaded, transitions are skipped so the site remains usable.
+
 On the home page, MindSpaces are grouped into collapsible Favorites, Private, and Other sections. A private favorite appears only in Favorites, with its private indicator. Section state lasts until the page is reloaded; adding a MindSpace expands Other.
 
 When a MindSpace is open, the logo shows a home icon; select it to return to the overview.

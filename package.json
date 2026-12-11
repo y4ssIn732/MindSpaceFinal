@@ -19,8 +19,5 @@
     "@html-eslint/eslint-plugin": "0.69.0",
     "eslint": "10.16.0",
     "globals": "17.15.0"
-  },
-  "dependencies": {
-    "gsap": "^3.15.1"
   }
 }

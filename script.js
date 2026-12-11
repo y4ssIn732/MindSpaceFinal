@@ -68,6 +68,8 @@ const motionMicroDuration = 120;
 const motionStandardDuration = 180;
 const motionNavigationDuration = 240;
 const reducedMindspaceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const motionEngine = window.gsap;
+if (!motionEngine) console.error("Could not load GSAP; transitions will be skipped.");
 const closingDialogs = new WeakSet();
 const mindspaceActionCloseTimers = new WeakMap();
 const mindspaceEditToggle = document.getElementById("mindspace-edit-toggle");
@@ -253,7 +255,7 @@ async function closeMindspaceModal(dialog, returnValue) {
     closingDialogs.delete(dialog);
 }
 function getMotionAnimation(element, frames, duration, options = {}) {
-	if (reducedMindspaceMotion.matches || !frames || frames.length < 2) return Promise.resolve();
+	if (!motionEngine || reducedMindspaceMotion.matches || !frames || frames.length < 2) return Promise.resolve();
 
 	const [startFrame] = frames;
 	const endFrame = frames[frames.length - 1];
@@ -270,9 +272,9 @@ function getMotionAnimation(element, frames, duration, options = {}) {
 		};
 
 		if (options.fromCurrent) {
-			gsap.to(element, animationOptions);
+			motionEngine.to(element, animationOptions);
 		} else {
-			gsap.fromTo(element, startFrame, animationOptions);
+			motionEngine.fromTo(element, startFrame, animationOptions);
 		}
 	});
 }
@@ -1960,6 +1962,17 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     const targetContent = sanitizeMindspaceContent(toContent);
     animation.innerHTML = targetContent;
 
+    document.body.classList.add("document-open");
+    main.classList.add("document-view");
+    const titleRow = document.createElement("div");
+    titleRow.className = "document-title-row";
+    titleRow.append(title);
+    main.replaceChildren(titleRow, animation);
+    updateMindspaceEditPlacement();
+    document.title = `${mindspace.name} - MindSpace`;
+
+    if (!motionEngine || reducedMindspaceMotion.matches) return Promise.resolve();
+
     const sourceContainer = document.createElement("div");
     sourceContainer.innerHTML = sanitizeMindspaceContent(fromContent);
     const sourceWalker = document.createTreeWalker(sourceContainer, NodeFilter.SHOW_TEXT);
@@ -2018,16 +2031,7 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
         });
     });
 
-    document.body.classList.add("document-open");
-    main.classList.add("document-view");
-    const titleRow = document.createElement("div");
-    titleRow.className = "document-title-row";
-    titleRow.append(title);
-    main.replaceChildren(titleRow, animation);
-    updateMindspaceEditPlacement();
-    document.title = `${mindspace.name} - MindSpace`;
-
-    if (operationCount === 0 || reducedMindspaceMotion.matches) {
+    if (operationCount === 0) {
         animation.innerHTML = targetContent;
         return Promise.resolve();
     }
@@ -2042,7 +2046,7 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     return new Promise((resolve) => {
         let changedCount = 0;
 
-        const timeline = gsap.timeline({
+        const timeline = motionEngine.timeline({
             onComplete: () => {
                 animation.innerHTML = targetContent;
                 resolve();
@@ -2081,7 +2085,7 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
                 newlyChangedRuns.forEach((run) => {
                     run.element.classList.add("character-changed");
                     const textColor = getComputedStyle(run.element).color;
-                    gsap.fromTo(run.element, {
+                    motionEngine.fromTo(run.element, {
                         color: highlightColor,
                         opacity: 0.9,
                         y: 3
