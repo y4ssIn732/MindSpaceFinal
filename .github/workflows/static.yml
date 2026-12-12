@@ -31,37 +31,22 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build website
+        run: npm run build
       - name: Setup Pages
         uses: actions/configure-pages@v5
-      - name: Version static assets
-        env:
-          ASSET_VERSION: ${{ github.sha }}
-        run: |
-          node <<'NODE'
-          const fs = require("node:fs");
-          const version = process.env.ASSET_VERSION;
-          if (!version) throw new Error("ASSET_VERSION is missing.");
-
-          let referenceCount = 0;
-          const html = fs.readFileSync("index.html", "utf8").replace(
-            /(href|src)="(style\.css|script\.js)"/g,
-            (_match, attribute, asset) => {
-              referenceCount += 1;
-              return `${attribute}="${asset}?v=${version}"`;
-            }
-          );
-          if (referenceCount !== 2) {
-            throw new Error(`Expected 2 local asset references, found ${referenceCount}.`);
-          }
-
-          fs.writeFileSync("index.html", html);
-          NODE
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
           name: github-pages-${{ github.run_id }}-${{ github.run_attempt }}
-          # Upload entire repository
-          path: '.'
+          path: dist
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5

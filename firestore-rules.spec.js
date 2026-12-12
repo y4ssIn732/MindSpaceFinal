@@ -34,6 +34,12 @@ function mindspacePath(userId, mindspaceId) {
     return `users/${userId}/mindspaces/${mindspaceId}`;
 }
 
+function authenticatedDatabase(userId, emailVerified = true) {
+    return testEnvironment.authenticatedContext(userId, {
+        email_verified: emailVerified
+    }).firestore();
+}
+
 before(async () => {
     testEnvironment = await initializeTestEnvironment({
         projectId,
@@ -54,7 +60,7 @@ beforeEach(async () => {
 });
 
 test("allows owners to create, read, query, update, and delete public MindSpaces", async () => {
-    const database = testEnvironment.authenticatedContext("alice").firestore();
+    const database = authenticatedDatabase("alice");
     const path = mindspacePath("alice", "public");
     const reference = doc(database, path);
 
@@ -75,7 +81,7 @@ test("allows owners to create, read, query, update, and delete public MindSpaces
 });
 
 test("allows owners to read an absent document as missing", async () => {
-    const database = testEnvironment.authenticatedContext("alice").firestore();
+    const database = authenticatedDatabase("alice");
     const snapshot = await assertSucceeds(getDoc(
         doc(database, mindspacePath("alice", "not-created"))
     ));
@@ -84,8 +90,8 @@ test("allows owners to read an absent document as missing", async () => {
 });
 
 test("denies another user access to the owner's MindSpaces", async () => {
-    const ownerDatabase = testEnvironment.authenticatedContext("alice").firestore();
-    const otherDatabase = testEnvironment.authenticatedContext("bob").firestore();
+    const ownerDatabase = authenticatedDatabase("alice");
+    const otherDatabase = authenticatedDatabase("bob");
     const reference = doc(ownerDatabase, mindspacePath("alice", "owned"));
 
     await assertSucceeds(setDoc(reference, publicMindspace()));
@@ -101,7 +107,7 @@ test("denies another user access to the owner's MindSpaces", async () => {
 });
 
 test("denies unauthenticated reads and writes", async () => {
-    const ownerDatabase = testEnvironment.authenticatedContext("alice").firestore();
+    const ownerDatabase = authenticatedDatabase("alice");
     const unauthenticatedDatabase = testEnvironment.unauthenticatedContext().firestore();
     const path = mindspacePath("alice", "owned");
 
@@ -115,6 +121,14 @@ test("denies unauthenticated reads and writes", async () => {
         doc(unauthenticatedDatabase, mindspacePath("alice", "unauthenticated")),
         publicMindspace()
     ));
+});
+
+test("denies account access until the email is verified", async () => {
+    const database = authenticatedDatabase("alice", false);
+    const reference = doc(database, mindspacePath("alice", "unverified"));
+
+    await assertFails(getDoc(reference));
+    await assertFails(setDoc(reference, publicMindspace()));
 });
 
 test("denies private documents even if they were written outside client rules", async () => {
@@ -131,7 +145,7 @@ test("denies private documents even if they were written outside client rules", 
         });
     });
 
-    const database = testEnvironment.authenticatedContext("alice").firestore();
+    const database = authenticatedDatabase("alice");
     const reference = doc(database, path);
     await assertFails(getDoc(reference));
     await assertFails(updateDoc(reference, { name: "Attempted update" }));
@@ -146,7 +160,7 @@ test("denies private documents even if they were written outside client rules", 
 });
 
 test("rejects private fields and malformed public MindSpaces", async () => {
-    const database = testEnvironment.authenticatedContext("alice").firestore();
+    const database = authenticatedDatabase("alice");
     const invalidMindspaces = [
         { id: "private-flag", data: { ...publicMindspace(), private: true } },
         {
@@ -167,7 +181,7 @@ test("rejects private fields and malformed public MindSpaces", async () => {
 });
 
 test("denies account preferences until their rules are explicitly added", async () => {
-    const database = testEnvironment.authenticatedContext("alice").firestore();
+    const database = authenticatedDatabase("alice");
     const reference = doc(database, "users/alice/settings/preferences");
 
     await assertFails(getDoc(reference));

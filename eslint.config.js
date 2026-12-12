@@ -7,7 +7,8 @@ import globals from "globals";
 export default defineConfig([
     {
         ignores: [
-            "node_modules/**"
+            "node_modules/**",
+            "dist/**"
         ]
     },
     {

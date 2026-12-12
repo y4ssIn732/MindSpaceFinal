@@ -114,11 +114,11 @@
                     </button>
                     <section class="account-preview" aria-labelledby="account-preview-title">
                         <h2 id="account-preview-title">Account &amp; Sync</h2>
-                        <p class="account-preview-note">Preview only. No account is connected; data stays in this browser.</p>
-                        <div class="account-preview-actions" role="group" aria-label="Account preview actions">
-                            <button id="account-passkey-preview" class="sidebar-action-button" type="button">
+                        <p class="account-preview-note">Sign in with a passkey or email link. Cloud sync is not connected yet.</p>
+                        <div class="account-preview-actions" role="group" aria-label="Account actions">
+                            <button id="account-passkey-action" class="sidebar-action-button" type="button">
                                 <i class="bi bi-fingerprint function-icon" aria-hidden="true"></i>
-                                <span>Passkey sign-in</span>
+                                <span>Account sign-in</span>
                             </button>
                             <button id="account-recovery-setup-preview" class="sidebar-action-button" type="button">
                                 <i class="bi bi-key function-icon" aria-hidden="true"></i>
@@ -133,7 +133,7 @@
                                 <span id="account-prf-preview-label">Device limit</span>
                             </button>
                         </div>
-                        <p class="account-preview-note">No credentials or real recovery keys are requested or stored.</p>
+                        <p class="account-preview-note">Recovery setup is still a preview.</p>
                     </section>
                 </div>
             </section>
@@ -167,7 +167,7 @@
         <span id="sidebar-resize-handle" aria-hidden="true"></span>
         <main>
             <p id="account-sync-status" class="account-sync-status" role="status" aria-live="polite" aria-atomic="true">
-                Not synced. This preview stores data in this browser and has no connected account or backend.
+                Not synced. Your MindSpaces remain on this device until cloud sync is connected.
             </p>
             <div class="add-control">
                 <button id="add-button" type="button" aria-label="Namen eingeben">+</button>
@@ -194,11 +194,36 @@
             </div>
         </form>
     </dialog>
+    <dialog id="account-auth-dialog" class="popup-panel popup-dialog" aria-labelledby="account-auth-title">
+        <h2 id="account-auth-title">MindSpace Account</h2>
+        <p>Use a passkey or a sign-in link sent to your email. MindSpace never asks for your device account password.</p>
+        <label class="account-auth-field" for="account-auth-email">
+            Email address
+            <input id="account-auth-email" type="email" autocomplete="email" maxlength="254" required>
+        </label>
+        <div id="account-auth-actions" class="account-auth-actions">
+            <button id="account-auth-email-link" type="button">Send email sign-in link</button>
+            <button id="account-auth-finish-email-link" type="button" hidden>Complete email sign-in</button>
+            <button id="account-auth-sign-in" type="button">Sign in with passkey</button>
+        </div>
+        <p id="account-auth-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <section id="account-auth-session" aria-label="Account session" hidden>
+            <p id="account-auth-email-label"></p>
+            <div class="account-auth-actions">
+                <button id="account-auth-register" type="button">Add a passkey</button>
+                <button id="account-auth-sign-out" type="button">Sign out</button>
+            </div>
+        </section>
+        <p class="account-prototype-disclaimer">Email sign-in verifies your email. Your MindSpaces remain on this device until cloud sync is implemented.</p>
+        <form method="dialog" class="delete-confirmation-actions">
+            <button type="submit" value="close">Close</button>
+        </form>
+    </dialog>
     <dialog id="account-prototype-dialog" class="popup-panel popup-dialog" aria-labelledby="account-prototype-title">
         <h2 id="account-prototype-title"></h2>
         <p id="account-prototype-message"></p>
         <ol id="account-prototype-steps" hidden></ol>
-        <p class="account-prototype-disclaimer">Preview only. No passkey prompt, account, recovery key, or sync operation is started.</p>
+        <p class="account-prototype-disclaimer">Recovery keys and account recovery are not implemented yet.</p>
         <form method="dialog" class="delete-confirmation-actions">
             <button type="submit" value="close">Close</button>
         </form>

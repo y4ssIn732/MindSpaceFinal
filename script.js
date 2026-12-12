@@ -17,7 +17,7 @@ const sidebarSettingsPage = document.getElementById("sidebar-settings-page");
 const sidebarSettingsToggle = document.getElementById("sidebar-settings-toggle");
 const sidebarSettingsBack = document.getElementById("sidebar-settings-back");
 const accountSyncStatus = document.getElementById("account-sync-status");
-const accountPasskeyPreview = document.getElementById("account-passkey-preview");
+const accountPasskeyAction = document.getElementById("account-passkey-action");
 const accountRecoverySetupPreview = document.getElementById("account-recovery-setup-preview");
 const accountRecoveryRestorePreview = document.getElementById("account-recovery-restore-preview");
 const accountPrfPreview = document.getElementById("account-prf-preview");
@@ -44,6 +44,8 @@ const accountPrototypeDialog = document.getElementById("account-prototype-dialog
 const accountPrototypeTitle = document.getElementById("account-prototype-title");
 const accountPrototypeMessage = document.getElementById("account-prototype-message");
 const accountPrototypeSteps = document.getElementById("account-prototype-steps");
+const accountAuthDialog = document.getElementById("account-auth-dialog");
+const accountAuthStatus = document.getElementById("account-auth-status");
 const favoriteIconDialog = document.getElementById("favorite-icon-dialog");
 const favoriteIconOptions = document.getElementById("favorite-icon-options");
 const favoriteIconError = document.getElementById("favorite-icon-error");
@@ -73,6 +75,7 @@ const privatePasswordError = document.getElementById("private-password-error");
 const recentMindspacesStorageKey = "recentMindspaces";
 const recentMindspacesLimit = 8;
 const mindspaceRepository = createLocalMindspaceRepository(localStorage);
+let accountAuthPromise;
 const mindspaceIdleLockDelay = 60 * 1000;
 const sidebarDropdownAnimationDuration = 220;
 const sidebarDropdownCloseTimers = new WeakMap();
@@ -197,7 +200,7 @@ function lockPageScrollForModal() {
 }
 
 function unlockPageScrollForModal() {
-    if (deleteConfirmation.open || backupConfirmation.open || accountPrototypeDialog.open ||
+    if (deleteConfirmation.open || backupConfirmation.open || accountAuthDialog.open || accountPrototypeDialog.open ||
         privatePasswordDialog.open || favoriteIconDialog.open) return;
 
     document.documentElement.classList.remove("modal-open");
@@ -209,7 +212,7 @@ function unlockPageScrollForModal() {
 }
 
 function updateModalViewport() {
-    if (!deleteConfirmation.open && !backupConfirmation.open && !accountPrototypeDialog.open &&
+    if (!deleteConfirmation.open && !backupConfirmation.open && !accountAuthDialog.open && !accountPrototypeDialog.open &&
         !privatePasswordDialog.open && !favoriteIconDialog.open) return;
 
     const viewport = window.visualViewport;
@@ -294,15 +297,6 @@ function getMotionAnimation(element, frames, duration, options = {}) {
 }
 
 const accountPrototypeFlows = {
-    passkey: {
-        title: "Passkey sign-in preview",
-        message: "In the connected version, the browser would ask the platform authenticator to verify you. This preview does not call WebAuthn or create an account.",
-        steps: [
-            "The server provides a one-time challenge.",
-            "Your passkey proves account ownership without sending a device password.",
-            "The authenticated account would then load its own MindSpaces."
-        ]
-    },
     recoverySetup: {
         title: "Recovery key setup preview",
         message: "A real recovery flow would create a high-entropy key on this device and use it to protect a copy of the private vault key.",
@@ -340,14 +334,39 @@ function openAccountPrototypeDialog(flowName) {
     showMindspaceModal(accountPrototypeDialog);
 }
 
-[deleteConfirmation, backupConfirmation, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
+async function openAccountAuth() {
+    try {
+        if (!accountAuthPromise) {
+            accountAuthPromise = import("./account-auth.js").then(({ createAccountAuth }) =>
+                createAccountAuth({
+                    dialog: accountAuthDialog,
+                    openDialog: showMindspaceModal
+                })
+            );
+        }
+        const accountAuth = await accountAuthPromise;
+        accountAuth.open();
+    } catch (error) {
+        accountAuthPromise = null;
+        console.error("Could not load account sign-in.", error);
+        accountAuthStatus.textContent = "Account sign-in could not be loaded. Please try again.";
+        if (!accountAuthDialog.open) showMindspaceModal(accountAuthDialog);
+    }
+}
+
+[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("cancel", (event) => {
         event.preventDefault();
-        closeMindspaceModal(dialog, dialog === privatePasswordDialog || dialog === favoriteIconDialog ? "cancel" : "no");
+        const returnValue = dialog === accountAuthDialog
+            ? "close"
+            : dialog === privatePasswordDialog || dialog === favoriteIconDialog
+                ? "cancel"
+                : "no";
+        closeMindspaceModal(dialog, returnValue);
     });
 });
 
-[deleteConfirmation, backupConfirmation, accountPrototypeDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("submit", (event) => {
         if (!(event.target instanceof HTMLFormElement) || event.target.method !== "dialog") return;
         event.preventDefault();
@@ -3052,7 +3071,7 @@ sidebarSettingsBack.addEventListener("click", () => {
     closeSidebarSettings();
     restoreSidebarAfterFunction();
 });
-accountPasskeyPreview.addEventListener("click", () => openAccountPrototypeDialog("passkey"));
+accountPasskeyAction.addEventListener("click", openAccountAuth);
 accountRecoverySetupPreview.addEventListener("click", () => openAccountPrototypeDialog("recoverySetup"));
 accountRecoveryRestorePreview.addEventListener("click", () => openAccountPrototypeDialog("recoveryRestore"));
 accountPrfPreview.addEventListener("click", () => {
@@ -3063,8 +3082,8 @@ accountPrfPreview.addEventListener("click", () => {
         : "Device limit";
     accountSyncStatus.classList.toggle("is-prf-limitation", showLimitation);
     accountSyncStatus.textContent = showLimitation
-        ? "Preview: Private MindSpaces would not sync on this device because secure passkey unlocking is unavailable. Public MindSpaces would remain available. No account or sync is active in this prototype."
-        : "Not synced. This preview stores data in this browser and has no connected account or backend.";
+        ? "Preview: Private MindSpaces would remain unavailable on a device without secure vault unlocking. Account sign-in does not enable cloud sync."
+        : "Not synced. Your MindSpaces remain on this device until cloud sync is connected.";
 });
 sidebarFriendsToggle.addEventListener("click", openSidebarFriends);
 sidebarFriendsBack.addEventListener("click", () => {
@@ -3156,7 +3175,7 @@ deleteConfirmation.addEventListener("click", (event) => {
     dismissEscapeModes();
 });
 
-[deleteConfirmation, backupConfirmation, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("close", unlockPageScrollForModal);
 });
 
@@ -3189,6 +3208,10 @@ accountPrototypeDialog.addEventListener("click", (event) => {
     if (event.target === accountPrototypeDialog) closeMindspaceModal(accountPrototypeDialog, "close");
 });
 
+accountAuthDialog.addEventListener("click", (event) => {
+    if (event.target === accountAuthDialog) closeMindspaceModal(accountAuthDialog, "close");
+});
+
 document.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
@@ -3198,7 +3221,7 @@ document.addEventListener("click", (event) => {
     );
 
     if (occurredWithin("#sidebar-resize-handle")) return;
-    if (occurredWithin("#account-prototype-dialog")) return;
+    if (occurredWithin("#account-auth-dialog, #account-prototype-dialog")) return;
 
     if (!occurredWithin(".mindspace-card")) closeMindspaceActionMenus();
     if (!occurredWithin(".mindspace-edit-wrapper")) closeMindspaceEditMenu();
@@ -3252,7 +3275,10 @@ document.addEventListener("keydown", (event) => {
             buttons[nextIndex]?.focus();
             return;
         }
-        if (!document.body.classList.contains("document-open") && !favoriteIconDialog.open) event.preventDefault();
+        const modalIsOpen = deleteConfirmation.open || backupConfirmation.open ||
+            accountAuthDialog.open || accountPrototypeDialog.open ||
+            privatePasswordDialog.open || favoriteIconDialog.open;
+        if (!document.body.classList.contains("document-open") && !modalIsOpen) event.preventDefault();
     }
 
     if (event.key === "Enter" && mindspaceEditMode) {
@@ -3270,6 +3296,11 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Escape") {
+        if (accountAuthDialog.open) {
+            event.preventDefault();
+            closeMindspaceModal(accountAuthDialog, "close");
+            return;
+        }
         if (accountPrototypeDialog.open) {
             event.preventDefault();
             closeMindspaceModal(accountPrototypeDialog, "close");
@@ -3313,3 +3344,8 @@ initializeMindspaces().catch((error) => {
     message.textContent = "MindSpaces could not be loaded. Check the saved data or browser support, then try again.";
     main.replaceChildren(accountSyncStatus, message);
 });
+
+const emailLinkParameters = new URLSearchParams(window.location.search);
+if (emailLinkParameters.get("mode") === "signIn" && emailLinkParameters.has("oobCode")) {
+    openAccountAuth();
+}

@@ -5,8 +5,10 @@ import { after, before, beforeEach, test } from "node:test";
 import { deleteApp, initializeApp } from "firebase/app";
 import {
     connectAuthEmulator,
+    GoogleAuthProvider,
     inMemoryPersistence,
     initializeAuth,
+    signInWithCredential,
     signInWithCustomToken,
     signOut
 } from "firebase/auth";
@@ -50,8 +52,16 @@ function createEmulatorCustomToken(uid) {
 }
 
 async function signInThroughEmulatorToken() {
-    const uid = `test-${randomUUID()}`;
+    const seedCredential = GoogleAuthProvider.credential(JSON.stringify({
+        sub: `test-${randomUUID()}`,
+        email: `test-${randomUUID()}@example.com`,
+        email_verified: true
+    }));
+    const seededUser = await signInWithCredential(auth, seedCredential);
+    assert.equal(seededUser.user.emailVerified, true);
+    const uid = seededUser.user.uid;
     const token = createEmulatorCustomToken(uid);
+    await signOut(auth);
     const firstSignIn = await signInWithCustomToken(auth, token);
     assert.equal(firstSignIn.user.uid, uid);
 
