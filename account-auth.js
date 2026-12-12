@@ -1,9 +1,6 @@
 import {
     onAuthStateChanged,
-    isSignInWithEmailLink,
-    sendSignInLinkToEmail,
     signInWithCustomToken,
-    signInWithEmailLink,
     signOut
 } from "firebase/auth";
 import { firebaseApp, firebaseAuth } from "./firebase-auth-client.js";
@@ -56,48 +53,49 @@ export function createAccountAuth({ dialog, openDialog }) {
     const sessionPanel = document.getElementById("account-auth-session");
     const status = document.getElementById("account-auth-status");
     const emailLabel = document.getElementById("account-auth-email-label");
-    const emailLinkButton = document.getElementById("account-auth-email-link");
-    const finishEmailLinkButton = document.getElementById("account-auth-finish-email-link");
+    const emailCodeButton = document.getElementById("account-auth-email-code");
+    const emailCodeLabel = document.getElementById("account-auth-code-label");
+    const emailCodeInput = document.getElementById("account-auth-code");
+    const verifyEmailCodeButton = document.getElementById("account-auth-verify-email-code");
     const registerButton = document.getElementById("account-auth-register");
     const signInButton = document.getElementById("account-auth-sign-in");
     const signOutButton = document.getElementById("account-auth-sign-out");
     const actionButtons = [
-        emailLinkButton,
-        finishEmailLinkButton,
+        emailCodeButton,
+        verifyEmailCodeButton,
         registerButton,
         signInButton,
         signOutButton
     ];
 
     let renderedUid;
+    let emailCodeSent = false;
 
     function renderUser(user) {
         const uid = user ? user.uid : null;
         const userChanged = uid !== renderedUid;
         renderedUid = uid;
-        const pendingEmailLink = isSignInWithEmailLink(firebaseAuth, window.location.href);
-        const signedIn = Boolean(user) && !pendingEmailLink;
+        const signedIn = Boolean(user) && user.emailVerified;
         actionPanel.hidden = signedIn;
         sessionPanel.hidden = !signedIn;
         emailInput.disabled = signedIn;
-        finishEmailLinkButton.hidden = !pendingEmailLink;
-
-        if (pendingEmailLink) {
-            emailInput.disabled = false;
-            status.textContent = "Enter the email address that received the link, then complete sign-in.";
-            return;
-        }
+        emailCodeLabel.hidden = !emailCodeSent;
+        verifyEmailCodeButton.hidden = !emailCodeSent;
         if (!user) {
             if (userChanged) status.textContent = "Not signed in. Your MindSpaces remain on this device.";
+            return;
+        }
+
+        if (!signedIn) {
+            if (user.email && !emailInput.value) emailInput.value = user.email;
+            status.textContent = "Verify your email address with a one-time code to continue.";
             return;
         }
 
         emailLabel.textContent = user.email || "Signed in with passkey.";
         registerButton.hidden = !user.emailVerified;
         if (userChanged) {
-            status.textContent = user.emailVerified
-                ? "Email verified. Add a passkey for future sign-ins. Cloud sync is not connected yet."
-                : "Email is not verified. Sign out and use an email sign-in link.";
+            status.textContent = "Email verified. Add a passkey for future sign-ins. Cloud sync is not connected yet.";
         }
     }
 
@@ -156,27 +154,98 @@ export function createAccountAuth({ dialog, openDialog }) {
         await signInWithCustomToken(firebaseAuth, result.customToken);
     }
 
-    async function sendEmailLink() {
-        const email = emailInput.value.trim();
-        if (!emailInput.reportValidity()) return;
-        await sendSignInLinkToEmail(firebaseAuth, email, {
-            url: `${window.location.origin}${window.location.pathname}`,
-            handleCodeInApp: true
-        });
-        status.textContent = "Email sign-in link sent. Open it, then return here to finish sign-in.";
+    async function authenticateForPrivateVault(prfSalt) {
+        const user = firebaseAuth.currentUser;
+        if (!user || !user.emailVerified || !user.email) {
+            open();
+            throw new Error("Sign in with your verified email before opening a private MindSpace.");
+        }
+
+        if (!window.isSecureContext) {
+            throw new Error("Private MindSpaces require a supported authenticator and a secure connection.");
+        }
+        const webAuthn = await import("@simplewebauthn/browser");
+        if (!webAuthn.browserSupportsWebAuthn()) {
+            throw new Error("This browser does not support device authentication for private MindSpaces.");
+        }
+
+        let flow;
+        try {
+            flow = await requestApi("/login/options", { email: user.email });
+        } catch (error) {
+            if (error instanceof Error && error.message === "Unable to sign in with that email and passkey.") {
+                throw new Error(
+                    "Add a passkey in Account & Sync before unlocking private MindSpaces.",
+                    { cause: error }
+                );
+            }
+            throw error;
+        }
+        const { flowId, options } = flow;
+        options.extensions = {
+            ...options.extensions,
+            prf: {
+                eval: {
+                    first: webAuthn.base64URLStringToBuffer(prfSalt)
+                }
+            }
+        };
+        const credential = await webAuthn.startAuthentication({ optionsJSON: options });
+        const prfResult = credential.clientExtensionResults?.prf?.results?.first;
+        const prfOutput = prfResult instanceof ArrayBuffer
+            ? new Uint8Array(prfResult)
+            : ArrayBuffer.isView(prfResult)
+                ? new Uint8Array(prfResult.buffer, prfResult.byteOffset, prfResult.byteLength)
+                : null;
+        const serverCredential = {
+            id: credential.id,
+            rawId: credential.rawId,
+            response: credential.response,
+            type: credential.type
+        };
+        const result = await requestApi("/login/verify", { flowId, credential: serverCredential });
+        if (typeof result.customToken !== "string" || result.customToken.length === 0) {
+            throw new Error("The account service did not return a sign-in token.");
+        }
+        const signedInUser = await signInWithCustomToken(firebaseAuth, result.customToken);
+        return {
+            credentialId: credential.id,
+            prfOutput,
+            uid: signedInUser.user.uid
+        };
     }
 
-    async function finishEmailLinkSignIn() {
+    async function sendEmailCode() {
         const email = emailInput.value.trim();
         if (!emailInput.reportValidity()) return;
-        await signInWithEmailLink(firebaseAuth, email, window.location.href);
-        window.history.replaceState(
-            window.history.state,
-            "",
-            `${window.location.pathname}${window.location.hash}`
-        );
+        await requestApi("/email/send-code", { email });
+        emailCodeSent = true;
+        emailCodeLabel.hidden = false;
+        verifyEmailCodeButton.hidden = false;
+        emailCodeInput.focus();
+        status.textContent = `A one-time code was sent to ${email}. Enter it here to verify your email and sign in; requesting another code invalidates this one.`;
+    }
+
+    async function verifyEmailCode() {
+        const email = emailInput.value.trim();
+        if (!emailInput.reportValidity()) return;
+        const code = emailCodeInput.value.trim();
+        if (!/^\d{6}$/.test(code)) {
+            status.textContent = "Enter the six-digit code from your email.";
+            emailCodeInput.focus();
+            return;
+        }
+        const result = await requestApi("/email/verify-code", { email, code });
+        if (typeof result.customToken !== "string" || result.customToken.length === 0) {
+            throw new Error("The account service did not return a sign-in token.");
+        }
+        await signInWithCustomToken(firebaseAuth, result.customToken);
+        emailCodeSent = false;
+        emailCodeInput.value = "";
+        emailCodeLabel.hidden = true;
+        verifyEmailCodeButton.hidden = true;
         renderUser(firebaseAuth.currentUser);
-        status.textContent = "Email verified and signed in. Add a passkey for future sign-ins.";
+        status.textContent = "Email verified and signed in. You can add a passkey for future sign-ins.";
     }
 
     async function runAction(action) {
@@ -190,8 +259,16 @@ export function createAccountAuth({ dialog, openDialog }) {
         }
     }
 
-    emailLinkButton.addEventListener("click", () => runAction(sendEmailLink));
-    finishEmailLinkButton.addEventListener("click", () => runAction(finishEmailLinkSignIn));
+    emailCodeButton.addEventListener("click", () => runAction(sendEmailCode));
+    verifyEmailCodeButton.addEventListener("click", () => runAction(verifyEmailCode));
+    emailInput.addEventListener("input", () => {
+        if (!emailCodeSent) return;
+        emailCodeSent = false;
+        emailCodeInput.value = "";
+        emailCodeLabel.hidden = true;
+        verifyEmailCodeButton.hidden = true;
+        status.textContent = "";
+    });
     registerButton.addEventListener("click", () => runAction(() => runPasskeyFlow("register")));
     signInButton.addEventListener("click", () => runAction(() => runPasskeyFlow("login")));
     signOutButton.addEventListener("click", () => runAction(() => signOut(firebaseAuth)));
@@ -205,10 +282,13 @@ export function createAccountAuth({ dialog, openDialog }) {
         }
     );
 
+    function open() {
+        renderUser(firebaseAuth.currentUser);
+        openDialog(dialog);
+    }
+
     return {
-        open() {
-            renderUser(firebaseAuth.currentUser);
-            openDialog(dialog);
-        }
+        open,
+        authenticateForPrivateVault
     };
 }

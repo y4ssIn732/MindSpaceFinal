@@ -4,6 +4,7 @@ import process from "node:process";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
+import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 import {
     generateAuthenticationOptions,
@@ -11,6 +12,16 @@ import {
     verifyAuthenticationResponse,
     verifyRegistrationResponse
 } from "@simplewebauthn/server";
+import {
+    createEmailCode,
+    createEmailCodeDigest,
+    createEmailCodeDocumentId,
+    createEmailCodeMessage,
+    emailCodeAttemptLimit,
+    emailCodeLifetimeMs,
+    emailCodeMatches,
+    isEmailCode
+} from "./email-otp.js";
 
 initializeApp();
 
@@ -19,9 +30,17 @@ const auth = getAuth();
 const challengeCollection = db.collection("webauthnChallenges");
 const credentialCollection = db.collection("webauthnCredentials");
 const accountCollection = db.collection("webauthnAccounts");
+const emailCodeCollection = db.collection("emailVerificationCodes");
+const resendApiKey = defineSecret("RESEND_API_KEY");
+const emailFrom = defineSecret("EMAIL_FROM");
+const emailOtpHmacSecret = defineSecret("EMAIL_OTP_HMAC_SECRET");
 const challengeLifetimeMs = 5 * 60 * 1000;
 const rateWindowMs = 15 * 60 * 1000;
 const rateLimit = 12;
+const emailCodeSendIpLimit = 6;
+const emailCodeSendAddressLimit = 3;
+const emailCodeVerifyIpLimit = 20;
+const emailCodeVerifyAddressLimit = 10;
 const invalidIdTokenCodes = new Set([
     "auth/argument-error",
     "auth/id-token-expired",
@@ -88,7 +107,7 @@ function hashValue(value) {
     return createHash("sha256").update(value).digest("hex");
 }
 
-async function consumeRateLimit(bucket, value) {
+async function consumeRateLimit(bucket, value, maxCount = rateLimit) {
     const now = Date.now();
     const ref = db.collection("webauthnRateLimits").doc(hashValue(`${bucket}:${value}`));
 
@@ -106,7 +125,7 @@ async function consumeRateLimit(bucket, value) {
             return;
         }
 
-        if (count >= rateLimit) {
+        if (count >= maxCount) {
             throw new AuthFlowError(429, "Too many attempts. Try again later.");
         }
 
@@ -121,6 +140,21 @@ async function applyRateLimits(request, email) {
     const address = typeof request.ip === "string" ? request.ip : "unknown";
     await consumeRateLimit("ip", address);
     await consumeRateLimit("email", email);
+}
+
+async function applyEmailCodeRateLimits(request, email, action) {
+    const address = typeof request.ip === "string" ? request.ip : "unknown";
+    const isSend = action === "send";
+    await consumeRateLimit(
+        `email-code-${action}-ip`,
+        address,
+        isSend ? emailCodeSendIpLimit : emailCodeVerifyIpLimit
+    );
+    await consumeRateLimit(
+        `email-code-${action}-address`,
+        email,
+        isSend ? emailCodeSendAddressLimit : emailCodeVerifyAddressLimit
+    );
 }
 
 async function saveChallenge(type, fields, challenge) {
@@ -181,6 +215,127 @@ async function makeCustomToken(uid) {
     return auth.createCustomToken(uid);
 }
 
+async function sendEmailCode(request, response) {
+    const email = normalizeEmail(request.body.email);
+    await applyEmailCodeRateLimits(request, email, "send");
+
+    const hmacSecret = emailOtpHmacSecret.value();
+    const apiKey = resendApiKey.value();
+    const from = emailFrom.value().trim();
+    if (!from) throw new Error("The MindSpace email sender is not configured.");
+
+    const code = createEmailCode();
+    const salt = randomBytes(16).toString("base64url");
+    const documentId = createEmailCodeDocumentId(email, hmacSecret);
+    const codeRef = emailCodeCollection.doc(documentId);
+    const codeHash = createEmailCodeDigest(email, code, salt, hmacSecret);
+    await codeRef.set({
+        codeHash,
+        salt,
+        attempts: 0,
+        createdAt: FieldValue.serverTimestamp(),
+        expiresAt: Timestamp.fromMillis(Date.now() + emailCodeLifetimeMs)
+    });
+
+    try {
+        const mail = createEmailCodeMessage(code);
+        const mailResponse = await fetch("https://api.resend.com/emails", {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${apiKey}`,
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                from,
+                to: [email],
+                subject: mail.subject,
+                text: mail.text
+            })
+        });
+        if (!mailResponse.ok) {
+            throw new Error(`Resend rejected the verification email with status ${mailResponse.status}.`);
+        }
+    } catch (error) {
+        await db.runTransaction(async (transaction) => {
+            const snapshot = await transaction.get(codeRef);
+            if (snapshot.exists && snapshot.get("codeHash") === codeHash) {
+                transaction.delete(codeRef);
+            }
+        });
+        throw error;
+    }
+
+    response.status(200).json({ sent: true });
+}
+
+async function consumeEmailCode(email, code, hmacSecret) {
+    const documentId = createEmailCodeDocumentId(email, hmacSecret);
+    const codeRef = emailCodeCollection.doc(documentId);
+    return db.runTransaction(async (transaction) => {
+        const snapshot = await transaction.get(codeRef);
+        if (!snapshot.exists) return false;
+
+        const record = snapshot.data();
+        if (!record ||
+            !(record.expiresAt instanceof Timestamp) ||
+            record.expiresAt.toMillis() <= Date.now() ||
+            !Number.isInteger(record.attempts) ||
+            typeof record.salt !== "string" ||
+            typeof record.codeHash !== "string") {
+            transaction.delete(codeRef);
+            return false;
+        }
+
+        if (emailCodeMatches(email, code, record.salt, record.codeHash, hmacSecret)) {
+            transaction.delete(codeRef);
+            return true;
+        }
+
+        if (record.attempts + 1 >= emailCodeAttemptLimit) {
+            transaction.delete(codeRef);
+        } else {
+            transaction.update(codeRef, { attempts: record.attempts + 1 });
+        }
+        return false;
+    });
+}
+
+async function getOrCreateVerifiedUser(email) {
+    let user;
+    try {
+        user = await auth.getUserByEmail(email);
+    } catch (error) {
+        if (error && error.code === "auth/user-not-found") {
+            return auth.createUser({ email, emailVerified: true });
+        }
+        throw error;
+    }
+
+    if (user.disabled) rejectRequest("Unable to sign in with that email and code.");
+    if (!user.emailVerified) {
+        user = await auth.updateUser(user.uid, { emailVerified: true });
+    }
+    return user;
+}
+
+async function verifyEmailCode(request, response) {
+    const email = normalizeEmail(request.body.email);
+    const { code } = request.body;
+    if (!isEmailCode(code)) rejectRequest("Enter the six-digit code from your email.");
+    await applyEmailCodeRateLimits(request, email, "verify");
+
+    const hmacSecret = emailOtpHmacSecret.value();
+    if (!(await consumeEmailCode(email, code, hmacSecret))) {
+        rejectRequest("The code is invalid or expired. Request a new code and try again.");
+    }
+
+    const user = await getOrCreateVerifiedUser(email);
+    response.status(200).json({
+        customToken: await makeCustomToken(user.uid),
+        verified: true
+    });
+}
+
 function publicCredential(credential) {
     return {
         id: credential.id,
@@ -229,6 +384,7 @@ async function createRegistrationOptions(request, response, rpId) {
             residentKey: "required",
             userVerification: "required"
         },
+        extensions: { prf: {} },
         supportedAlgorithmIDs: [-7, -257]
     });
     const flowId = await saveChallenge("register", {
@@ -385,7 +541,13 @@ async function verifyAuthentication(request, response, origin, rpId) {
 }
 
 export const webauthnApi = onRequest(
-    { region: "europe-west3", cors: false, timeoutSeconds: 30, memory: "512MiB" },
+    {
+        region: "europe-west3",
+        cors: false,
+        timeoutSeconds: 30,
+        memory: "512MiB",
+        secrets: [resendApiKey, emailFrom, emailOtpHmacSecret]
+    },
     async (request, response) => {
         const origin = request.get("origin");
         const rpId = originSettings.get(origin);
@@ -416,7 +578,11 @@ export const webauthnApi = onRequest(
 
         try {
             const path = request.path.replace(/\/+$/, "");
-            if (path === "/register/options") {
+            if (path === "/email/send-code") {
+                await sendEmailCode(request, response);
+            } else if (path === "/email/verify-code") {
+                await verifyEmailCode(request, response);
+            } else if (path === "/register/options") {
                 await createRegistrationOptions(request, response, rpId);
             } else if (path === "/register/verify") {
                 await verifyRegistration(request, response, origin, rpId);
@@ -432,8 +598,8 @@ export const webauthnApi = onRequest(
                 response.status(error.status).json({ error: error.message });
                 return;
             }
-            console.error("Passkey request failed.", error);
-            response.status(500).json({ error: "The passkey request could not be completed." });
+            console.error("Account request failed.", error);
+            response.status(500).json({ error: "The account request could not be completed." });
         }
     }
 );

@@ -86,6 +86,19 @@ test("rejects malformed registration input without creating a challenge", async 
     assert.equal((await readJson(response)).error, "Enter a valid email address.");
 });
 
+test("rejects malformed email-code requests before sending or verifying", async () => {
+    const invalidEmail = await post("/email/send-code", { email: "not-an-email" });
+    assert.equal(invalidEmail.status, 400);
+    assert.equal((await readJson(invalidEmail)).error, "Enter a valid email address.");
+
+    const invalidCode = await post("/email/verify-code", {
+        email: "tester@example.com",
+        code: "12x456"
+    });
+    assert.equal(invalidCode.status, 400);
+    assert.equal((await readJson(invalidCode)).error, "Enter the six-digit code from your email.");
+});
+
 test("requires a verified email before passkey enrollment", async () => {
     const response = await post("/register/options", {});
     assert.equal(response.status, 401);
@@ -105,6 +118,7 @@ test("creates passkey options for a verified user and consumes a challenge only 
     assert.equal(options.rp.id, "localhost");
     assert.equal(options.authenticatorSelection.residentKey, "required");
     assert.equal(options.authenticatorSelection.userVerification, "required");
+    assert.deepEqual(options.extensions, { prf: {}, credProps: true });
     assert.notEqual(options.user.id, idToken);
 
     const invalidCredential = { id: "invalid", response: {} };

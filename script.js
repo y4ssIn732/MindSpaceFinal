@@ -1,4 +1,19 @@
 import { createLocalMindspaceRepository } from "./mindspace-repository.js";
+import {
+    createPrfSalt,
+    createPrivateVaultRepository,
+    createRecoveryKey,
+    createVaultKey,
+    decryptLegacyMindspaceContent,
+    decryptVaultContent,
+    deriveLegacyMindspaceKey,
+    encryptVaultContent,
+    isValidPrivateVault,
+    unwrapVaultKeyWithPasskey,
+    unwrapVaultKeyWithRecoveryKey,
+    wrapVaultKeyWithPasskey,
+    wrapVaultKeyWithRecoveryKey
+} from "./private-vault.js";
 
 const themeToggle = document.getElementById("theme-toggle");
 const themeIcon = themeToggle.querySelector("i");
@@ -72,9 +87,22 @@ const privatePasswordInput = privatePasswordForm.querySelector(".private-passwor
 const privatePasswordSlots = Array.from(privatePasswordForm.querySelectorAll(".private-password-slot"));
 const privatePasswordMessage = document.getElementById("private-password-message");
 const privatePasswordError = document.getElementById("private-password-error");
+const privateVaultDialog = document.getElementById("private-vault-dialog");
+const privateVaultForm = document.getElementById("private-vault-form");
+const privateVaultTitle = document.getElementById("private-vault-title");
+const privateVaultMessage = document.getElementById("private-vault-message");
+const privateVaultKeyDisplay = document.getElementById("private-vault-key-display");
+const privateVaultKeyLabel = document.getElementById("private-vault-key-label");
+const privateVaultRecoveryLabel = document.getElementById("private-vault-recovery-label");
+const privateVaultRecoveryKeyInput = document.getElementById("private-vault-recovery-key");
+const privateVaultConfirmLabel = document.getElementById("private-vault-confirm-label");
+const privateVaultSavedCheckbox = document.getElementById("private-vault-saved-checkbox");
+const privateVaultSubmit = document.getElementById("private-vault-submit");
+const privateVaultError = document.getElementById("private-vault-error");
 const recentMindspacesStorageKey = "recentMindspaces";
 const recentMindspacesLimit = 8;
 const mindspaceRepository = createLocalMindspaceRepository(localStorage);
+const privateVaultRepository = createPrivateVaultRepository(localStorage);
 let accountAuthPromise;
 const mindspaceIdleLockDelay = 60 * 1000;
 const sidebarDropdownAnimationDuration = 220;
@@ -100,6 +128,10 @@ let mindspaceEditMode = null;
 let renamingMindspaceId = null;
 let renamingLink = null;
 let privatePasswordValidator = null;
+let privateVaultDialogMode = null;
+let privateVaultDialogValidator = null;
+let privateVaultDialogResult = null;
+let privateVaultDialogResolve = null;
 let mindspaceTransitionInProgress = false;
 let mindspaceIdleTimer = null;
 let idleMindspaceId = null;
@@ -201,7 +233,7 @@ function lockPageScrollForModal() {
 
 function unlockPageScrollForModal() {
     if (deleteConfirmation.open || backupConfirmation.open || accountAuthDialog.open || accountPrototypeDialog.open ||
-        privatePasswordDialog.open || favoriteIconDialog.open) return;
+        privatePasswordDialog.open || privateVaultDialog.open || favoriteIconDialog.open) return;
 
     document.documentElement.classList.remove("modal-open");
     document.body.classList.remove("modal-open");
@@ -213,7 +245,7 @@ function unlockPageScrollForModal() {
 
 function updateModalViewport() {
     if (!deleteConfirmation.open && !backupConfirmation.open && !accountAuthDialog.open && !accountPrototypeDialog.open &&
-        !privatePasswordDialog.open && !favoriteIconDialog.open) return;
+        !privatePasswordDialog.open && !privateVaultDialog.open && !favoriteIconDialog.open) return;
 
     const viewport = window.visualViewport;
     const viewportTop = viewport ? viewport.offsetTop : 0;
@@ -297,23 +329,13 @@ function getMotionAnimation(element, frames, duration, options = {}) {
 }
 
 const accountPrototypeFlows = {
-    recoverySetup: {
-        title: "Recovery key setup preview",
-        message: "A real recovery flow would create a high-entropy key on this device and use it to protect a copy of the private vault key.",
-        steps: [
-            "Save the recovery key somewhere safe; MindSpace must not be able to retrieve it.",
-            "Confirm that it was saved before enabling private-content sync.",
-            "This preview does not generate, display, or store a real key."
-        ]
-    },
     recoveryRestore: {
-        title: "New-device recovery preview",
-        message: "A real recovery flow would restore private-content access without asking for your device account password.",
+        title: "Unlock with recovery key",
+        message: "Open a private MindSpace. If the device authenticator cannot unlock its vault, MindSpace will ask for the recovery key.",
         steps: [
-            "Sign in to your account with a passkey.",
-            "Enter the recovery key to unlock the protected vault key.",
-            "Register a passkey on this device so future unlocks can use its supported secure method.",
-            "This preview does not accept or store recovery keys."
+            "The key unlocks private content; it does not sign you in to your Firebase account.",
+            "On devices without PRF support, the key is required each time you open a private MindSpace.",
+            "The recovery key is never included in MindSpace backups."
         ]
     }
 };
@@ -334,17 +356,21 @@ function openAccountPrototypeDialog(flowName) {
     showMindspaceModal(accountPrototypeDialog);
 }
 
+async function getAccountAuth() {
+    if (!accountAuthPromise) {
+        accountAuthPromise = import("./account-auth.js").then(({ createAccountAuth }) =>
+            createAccountAuth({
+                dialog: accountAuthDialog,
+                openDialog: showMindspaceModal
+            })
+        );
+    }
+    return accountAuthPromise;
+}
+
 async function openAccountAuth() {
     try {
-        if (!accountAuthPromise) {
-            accountAuthPromise = import("./account-auth.js").then(({ createAccountAuth }) =>
-                createAccountAuth({
-                    dialog: accountAuthDialog,
-                    openDialog: showMindspaceModal
-                })
-            );
-        }
-        const accountAuth = await accountAuthPromise;
+        const accountAuth = await getAccountAuth();
         accountAuth.open();
     } catch (error) {
         accountAuthPromise = null;
@@ -354,12 +380,12 @@ async function openAccountAuth() {
     }
 }
 
-[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, privateVaultDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("cancel", (event) => {
         event.preventDefault();
         const returnValue = dialog === accountAuthDialog
             ? "close"
-            : dialog === privatePasswordDialog || dialog === favoriteIconDialog
+            : dialog === privatePasswordDialog || dialog === privateVaultDialog || dialog === favoriteIconDialog
                 ? "cancel"
                 : "no";
         closeMindspaceModal(dialog, returnValue);
@@ -399,12 +425,14 @@ function isValidMindspace(mindspace) {
         (mindspace.content === undefined || typeof mindspace.content === "string") &&
         (mindspace.privateContent === undefined ||
             (mindspace.privateContent &&
-                [1, 2].includes(mindspace.privateContent.version) &&
-                typeof mindspace.privateContent.salt === "string" &&
+                [1, 2, 3].includes(mindspace.privateContent.version) &&
                 typeof mindspace.privateContent.iv === "string" &&
                 typeof mindspace.privateContent.ciphertext === "string" &&
-                (mindspace.privateContent.version !== 2 ||
-                    typeof mindspace.privateContent.preview === "string"))));
+                (mindspace.privateContent.version === 3
+                    ? typeof mindspace.privateContent.preview === "string"
+                    : typeof mindspace.privateContent.salt === "string" &&
+                        (mindspace.privateContent.version !== 2 ||
+                            typeof mindspace.privateContent.preview === "string")))));
 }
 
 function bytesToBase64(bytes) {
@@ -413,28 +441,6 @@ function bytesToBase64(bytes) {
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
     }
     return btoa(binary);
-}
-
-function base64ToBytes(value) {
-    const binary = atob(value);
-    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
-async function deriveMindspaceKey(pin, salt) {
-    const material = await crypto.subtle.importKey(
-        "raw",
-        documentEncoder.encode(pin),
-        "PBKDF2",
-        false,
-        ["deriveKey"]
-    );
-    return crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
-        material,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["encrypt", "decrypt"]
-    );
 }
 
 async function encryptMindspaceContent(content, key, salt) {
@@ -450,6 +456,14 @@ async function encryptMindspaceContent(content, key, salt) {
         salt: bytesToBase64(salt),
         iv: bytesToBase64(iv),
         ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
+        preview: await createMindspaceEncryptedPreview(safeContent, key)
+    };
+}
+
+async function encryptPrivateVaultMindspaceContent(content, key, mindspaceId) {
+    const safeContent = sanitizeMindspaceContent(content);
+    return {
+        ...(await encryptVaultContent(safeContent, key, mindspaceId)),
         preview: await createMindspaceEncryptedPreview(safeContent, key)
     };
 }
@@ -484,23 +498,19 @@ async function createMindspaceEncryptedPreview(content, key) {
     return container.innerHTML;
 }
 
-async function decryptMindspaceContent(mindspace, pin) {
+async function decryptMindspaceContent(mindspace, pin, vaultKey = null) {
     const encryptedContent = mindspace.privateContent;
     if (!encryptedContent) return null;
 
-    const salt = base64ToBytes(encryptedContent.salt);
-    const key = await deriveMindspaceKey(pin, salt);
-    try {
-        const plaintext = await crypto.subtle.decrypt(
-            { name: "AES-GCM", iv: base64ToBytes(encryptedContent.iv) },
-            key,
-            base64ToBytes(encryptedContent.ciphertext)
-        );
-        return { key, content: new TextDecoder().decode(plaintext) };
-    } catch (error) {
-        if (error && error.name === "OperationError") return null;
-        throw error;
+    if (encryptedContent.version === 3) {
+        if (!vaultKey) throw new Error("The private vault must be unlocked before opening this MindSpace.");
+        return {
+            key: vaultKey,
+            content: await decryptVaultContent(encryptedContent, vaultKey, mindspace.id)
+        };
     }
+
+    return decryptLegacyMindspaceContent(encryptedContent, pin);
 }
 
 function sanitizeMindspaceContent(content) {
@@ -539,21 +549,28 @@ async function saveMindspaces(mindspaces) {
 function createMindspaceBackup() {
     return {
         format: "mindspace-backup",
-        version: 1,
+        version: 2,
         exportedAt: new Date().toISOString(),
         mindspaces: getMindspaces(),
+        privateVault: privateVaultRepository.get(),
         recentMindspaceIds: getRecentMindspaceIds(),
         theme: localStorage.getItem("theme")
     };
 }
 
 function isValidMindspaceBackup(backup) {
-    if (!backup || backup.format !== "mindspace-backup" || backup.version !== 1 ||
+    if (!backup || backup.format !== "mindspace-backup" || ![1, 2].includes(backup.version) ||
         typeof backup.exportedAt !== "string" || !Array.isArray(backup.mindspaces) ||
         !Array.isArray(backup.recentMindspaceIds) ||
         backup.recentMindspaceIds.some((id) => typeof id !== "string") ||
         (backup.theme !== null && backup.theme !== "dark" && backup.theme !== "light") ||
-        backup.mindspaces.some((mindspace) => !isValidMindspace(mindspace))) {
+        backup.mindspaces.some((mindspace) => !isValidMindspace(mindspace)) ||
+        (backup.version === 2 &&
+            backup.privateVault !== null &&
+            !isValidPrivateVault(backup.privateVault)) ||
+        (backup.mindspaces.some((mindspace) => mindspace.privateContent &&
+            mindspace.privateContent.version === 3) &&
+            !isValidPrivateVault(backup.privateVault))) {
         return false;
     }
 
@@ -602,6 +619,11 @@ async function restoreMindspaceBackup(file) {
         if (mindspaceId !== null) await flushMindspaceDocumentSave(mindspaceId);
 
         await saveMindspaces(backup.mindspaces);
+        if (backup.privateVault && isValidPrivateVault(backup.privateVault)) {
+            privateVaultRepository.save(backup.privateVault);
+        } else {
+            privateVaultRepository.clear();
+        }
         localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(backup.recentMindspaceIds));
         if (backup.theme) localStorage.setItem("theme", backup.theme);
         else localStorage.removeItem("theme");
@@ -1495,19 +1517,19 @@ function requestPrivatePassword(message, validator = null) {
             slot.classList.remove("is-valid");
         });
         privatePasswordMessage.textContent = message;
-        privatePasswordError.textContent = "Incorrect password. Please try again.";
+        privatePasswordError.textContent = "Incorrect PIN. Please try again.";
         privatePasswordError.hidden = true;
         privatePasswordValidator = validator;
         privatePasswordConfirmButton.hidden = validator !== null;
         privatePasswordDialog.returnValue = "cancel";
 
         privatePasswordDialog.addEventListener("close", () => {
-            const password = privatePasswordInput.value;
-            resolve(privatePasswordDialog.returnValue === "confirm" ? password : null);
+            const pin = privatePasswordInput.value;
+            resolve(privatePasswordDialog.returnValue === "confirm" ? pin : null);
             privatePasswordForm.reset();
             privatePasswordValidator = null;
-            privatePasswordMessage.textContent = "Please enter a password for this MindSpace.";
-            privatePasswordError.textContent = "Incorrect password. Please try again.";
+            privatePasswordMessage.textContent = "Enter the old PIN once to migrate this private MindSpace.";
+            privatePasswordError.textContent = "Incorrect PIN. Please try again.";
             privatePasswordError.hidden = true;
             privatePasswordSlots.forEach((slot) => {
                 slot.classList.remove("is-invalid");
@@ -1520,30 +1542,290 @@ function requestPrivatePassword(message, validator = null) {
     });
 }
 
-async function promptToUnlockMindspace(mindspace) {
-    let decryptedContent = null;
-    const password = await requestPrivatePassword(
-        "Please enter the password for this MindSpace.",
-        async (pin) => {
-            decryptedContent = await decryptMindspaceContent(mindspace, pin);
-            if (decryptedContent && mindspace.privateContent.version === 1) {
-                const salt = base64ToBytes(mindspace.privateContent.salt);
-                mindspace.privateContent = await encryptMindspaceContent(
-                    decryptedContent.content,
-                    decryptedContent.key,
-                    salt
-                );
-                const mindspaces = getMindspaces();
-                const storedMindspace = mindspaces.find((item) => item.id === mindspace.id);
-                if (storedMindspace) {
-                    storedMindspace.privateContent = mindspace.privateContent;
-                    await saveMindspaces(mindspaces);
-                }
-            }
-            return decryptedContent !== null;
+function requestPrivateVaultDialog({ mode, title, message, recoveryKey = "", validator = null }) {
+    return new Promise((resolve) => {
+        privateVaultDialogMode = mode;
+        privateVaultDialogValidator = validator;
+        privateVaultDialogResult = null;
+        privateVaultDialogResolve = resolve;
+        privateVaultTitle.textContent = title;
+        privateVaultMessage.textContent = message;
+        privateVaultKeyLabel.textContent = recoveryKey;
+        privateVaultKeyDisplay.hidden = mode !== "setup";
+        privateVaultRecoveryLabel.hidden = mode !== "recovery";
+        privateVaultConfirmLabel.hidden = mode !== "setup";
+        privateVaultSavedCheckbox.checked = false;
+        privateVaultRecoveryKeyInput.value = "";
+        privateVaultError.textContent = "";
+        privateVaultError.hidden = true;
+        privateVaultSubmit.disabled = mode === "setup";
+        privateVaultDialog.returnValue = "cancel";
+        privateVaultDialog.addEventListener("close", () => {
+            const result = privateVaultDialogResult;
+            privateVaultDialogResult = null;
+            privateVaultDialogMode = null;
+            privateVaultDialogValidator = null;
+            privateVaultKeyLabel.textContent = "";
+            privateVaultRecoveryKeyInput.value = "";
+            privateVaultSavedCheckbox.checked = false;
+            privateVaultError.textContent = "";
+            privateVaultError.hidden = true;
+            const finish = privateVaultDialogResolve;
+            privateVaultDialogResolve = null;
+            finish(result);
+        }, { once: true });
+        showMindspaceModal(privateVaultDialog);
+        if (mode === "recovery") privateVaultRecoveryKeyInput.focus();
+        else privateVaultSavedCheckbox.focus();
+    });
+}
+
+privateVaultSavedCheckbox.addEventListener("change", () => {
+    privateVaultSubmit.disabled = privateVaultDialogMode === "setup" && !privateVaultSavedCheckbox.checked;
+});
+
+privateVaultForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (event.submitter && event.submitter.value === "cancel") {
+        privateVaultDialogResult = null;
+        await closeMindspaceModal(privateVaultDialog, "cancel");
+        return;
+    }
+
+    if (privateVaultDialogMode === "setup") {
+        if (!privateVaultSavedCheckbox.checked) {
+            privateVaultError.textContent = "Save the recovery key before continuing.";
+            privateVaultError.hidden = false;
+            return;
         }
-    );
-    return password === null ? null : decryptedContent;
+        privateVaultDialogResult = true;
+        await closeMindspaceModal(privateVaultDialog, "confirm");
+        return;
+    }
+
+    if (privateVaultDialogMode !== "recovery" || !privateVaultDialogValidator) return;
+    const recoveryKey = privateVaultRecoveryKeyInput.value.trim();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(recoveryKey)) {
+        privateVaultError.textContent = "Enter the 43-character recovery key.";
+        privateVaultError.hidden = false;
+        privateVaultRecoveryKeyInput.select();
+        return;
+    }
+    privateVaultSubmit.disabled = true;
+    try {
+        const result = await privateVaultDialogValidator(recoveryKey);
+        if (!result) {
+            privateVaultError.textContent = "The recovery key could not unlock this vault.";
+            privateVaultError.hidden = false;
+            privateVaultRecoveryKeyInput.select();
+            return;
+        }
+        privateVaultDialogResult = result;
+        await closeMindspaceModal(privateVaultDialog, "confirm");
+    } catch (error) {
+        console.error("Could not unlock the private vault with the recovery key.", error);
+        privateVaultError.textContent = "The recovery key could not unlock this vault.";
+        privateVaultError.hidden = false;
+        privateVaultRecoveryKeyInput.select();
+    } finally {
+        privateVaultSubmit.disabled = false;
+    }
+});
+
+async function authenticateForPrivateVault(prfSalt) {
+    const accountAuth = await getAccountAuth();
+    return accountAuth.authenticateForPrivateVault(prfSalt);
+}
+
+async function createPrivateVault() {
+    const prfSalt = createPrfSalt();
+    const authentication = await authenticateForPrivateVault(prfSalt);
+    const key = await createVaultKey();
+    const recoveryKey = createRecoveryKey();
+    const recoveryWrapper = await wrapVaultKeyWithRecoveryKey(key, recoveryKey);
+    let passkeyWrappers = [];
+    try {
+        if (authentication.prfOutput) {
+            passkeyWrappers = [await wrapVaultKeyWithPasskey(
+                key,
+                authentication.prfOutput,
+                authentication.credentialId,
+                prfSalt
+            )];
+        }
+    } finally {
+        authentication.prfOutput?.fill(0);
+    }
+    const vault = {
+        version: 1,
+        accountUid: authentication.uid,
+        prfSalt,
+        passkeyWrappers,
+        recoveryWrapper
+    };
+    const setupConfirmed = await requestPrivateVaultDialog({
+        mode: "setup",
+        title: "Save your recovery key",
+        message: authentication.prfOutput
+            ? "Private MindSpaces use your passkey for device authentication. Keep this recovery key safe: it is the only way to unlock the vault if all usable passkeys are lost."
+            : "This authenticator did not provide WebAuthn PRF support. You can continue, but each private-space unlock will require both account sign-in and this recovery key.",
+        recoveryKey
+    });
+    if (!setupConfirmed) return null;
+    privateVaultRepository.save(vault);
+    return { key, vault };
+}
+
+async function requestVaultRecoveryKey(vault) {
+    return requestPrivateVaultDialog({
+        mode: "recovery",
+        title: "Unlock with recovery key",
+        message: "This passkey cannot unlock the private vault on this device. Enter the recovery key you saved when setting up private MindSpaces.",
+        validator: async (recoveryKey) => {
+            try {
+                return await unwrapVaultKeyWithRecoveryKey(vault.recoveryWrapper, recoveryKey);
+            } catch (error) {
+                if (error && error.name === "OperationError") return null;
+                throw error;
+            }
+        }
+    });
+}
+
+async function unlockPrivateVault(vault) {
+    if (!vault) throw new Error("No private vault is set up for this MindSpace.");
+    const authentication = await authenticateForPrivateVault(vault.prfSalt);
+    try {
+        const wrapper = authentication.uid === vault.accountUid
+            ? vault.passkeyWrappers.find((item) => item.credentialId === authentication.credentialId)
+            : null;
+        let key = null;
+
+        if (wrapper && authentication.prfOutput) {
+            try {
+                key = await unwrapVaultKeyWithPasskey(wrapper, authentication.prfOutput, vault.prfSalt);
+            } catch (error) {
+                if (!error || error.name !== "OperationError") throw error;
+            }
+        }
+
+        if (!key) {
+            key = await requestVaultRecoveryKey(vault);
+            if (!key) return null;
+            if (authentication.prfOutput) {
+                const newWrapper = await wrapVaultKeyWithPasskey(
+                    key,
+                    authentication.prfOutput,
+                    authentication.credentialId,
+                    vault.prfSalt
+                );
+                vault.passkeyWrappers = [
+                    ...vault.passkeyWrappers.filter((item) => item.credentialId !== authentication.credentialId),
+                    newWrapper
+                ];
+                vault.accountUid = authentication.uid;
+                privateVaultRepository.save(vault);
+            }
+        }
+
+        return { key, vault };
+    } finally {
+        authentication.prfOutput?.fill(0);
+    }
+}
+
+async function getPrivateVaultKey(createIfMissing = false) {
+    try {
+        const vault = privateVaultRepository.get();
+        if (!vault && !createIfMissing) {
+            throw new Error("The private vault data is missing. This MindSpace cannot be unlocked safely.");
+        }
+        const unlockedVault = vault
+            ? await unlockPrivateVault(vault)
+            : await createPrivateVault();
+        return unlockedVault ? unlockedVault.key : null;
+    } catch (error) {
+        console.error("Could not unlock the private vault.", error);
+        accountSyncStatus.textContent = error instanceof Error
+            ? error.message
+            : "Private MindSpace access could not be completed.";
+        return null;
+    }
+}
+
+async function replacePrivateVaultRecoveryKey() {
+    try {
+        const vault = privateVaultRepository.get();
+        if (!vault) {
+            const key = await getPrivateVaultKey(true);
+            if (key) accountSyncStatus.textContent = "Recovery key set up. Store it safely.";
+            return;
+        }
+
+        const key = await getPrivateVaultKey();
+        if (!key) return;
+        const recoveryKey = createRecoveryKey();
+        const recoveryWrapper = await wrapVaultKeyWithRecoveryKey(key, recoveryKey);
+        const confirmed = await requestPrivateVaultDialog({
+            mode: "setup",
+            title: "Replace recovery key",
+            message: "This replaces the current recovery key. MindSpace backups made earlier may still contain the previous wrapped key.",
+            recoveryKey
+        });
+        if (!confirmed) return;
+
+        vault.recoveryWrapper = recoveryWrapper;
+        privateVaultRepository.save(vault);
+        accountSyncStatus.textContent = "Recovery key replaced. Store the new key safely.";
+    } catch (error) {
+        console.error("Could not replace the private-vault recovery key.", error);
+        accountSyncStatus.textContent = error instanceof Error
+            ? error.message
+            : "The recovery key could not be replaced.";
+    }
+}
+
+async function promptToUnlockMindspace(mindspace) {
+    try {
+        if (mindspace.privateContent.version === 3) {
+            const key = await getPrivateVaultKey();
+            if (!key) return null;
+            return await decryptMindspaceContent(mindspace, null, key);
+        }
+
+        let decryptedContent = null;
+        const pin = await requestPrivatePassword(
+            "Enter the old four-digit PIN once to migrate this private MindSpace.",
+            async (legacyPin) => {
+                decryptedContent = await decryptMindspaceContent(mindspace, legacyPin);
+                return decryptedContent !== null;
+            }
+        );
+        if (pin === null || !decryptedContent) return null;
+
+        const key = await getPrivateVaultKey(true);
+        if (!key) return null;
+        const migratedContent = await encryptPrivateVaultMindspaceContent(
+            decryptedContent.content,
+            key,
+            mindspace.id
+        );
+        const mindspaces = getMindspaces();
+        const storedMindspace = mindspaces.find((item) => item.id === mindspace.id);
+        if (!storedMindspace) {
+            throw new Error("The MindSpace disappeared during private-content migration.");
+        }
+        storedMindspace.privateContent = migratedContent;
+        await saveMindspaces(mindspaces);
+        mindspace.privateContent = migratedContent;
+        return { key, content: decryptedContent.content };
+    } catch (error) {
+        console.error("Could not unlock the private MindSpace.", error);
+        accountSyncStatus.textContent = error instanceof Error
+            ? error.message
+            : "Private MindSpace access could not be completed.";
+        return null;
+    }
 }
 
 function getCurrentMindspaceContent(mindspace) {
@@ -1552,34 +1834,31 @@ function getCurrentMindspaceContent(mindspace) {
     return mindspace.content || "";
 }
 
-async function setMindspacePrivate(mindspace, requirePassword = false) {
+async function setMindspacePrivate(mindspace) {
     if (mindspace.private) {
-        let content = null;
-        let unlocked = null;
-        if (requirePassword) {
-            unlocked = await promptToUnlockMindspace(mindspace);
+        const documentState = mindspaceDocumentStates.get(mindspace.id);
+        const existingKey = unlockedMindspaceKeys.get(mindspace.id);
+        let content;
+        if (documentState && existingKey) {
+            content = getCurrentMindspaceContent(mindspace);
+        } else {
+            const unlocked = await promptToUnlockMindspace(mindspace);
             if (!unlocked) return false;
             content = unlocked.content;
-        } else {
-            content = getCurrentMindspaceContent(mindspace);
         }
 
         mindspace.private = false;
-        const documentState = mindspaceDocumentStates.get(mindspace.id);
-        mindspace.content = documentState ? getCurrentMindspaceContent(mindspace) : content || "";
+        mindspace.content = content;
         delete mindspace.privateContent;
         clearMindspaceIdleTimer();
         unlockedMindspaceKeys.delete(mindspace.id);
         return true;
     }
 
-    const pin = await requestPrivatePassword("Please enter a password for this MindSpace.");
-    if (pin === null) return false;
-
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const key = await deriveMindspaceKey(pin, salt);
+    const key = await getPrivateVaultKey(true);
+    if (!key) return false;
     const content = getCurrentMindspaceContent(mindspace);
-    const privateContent = await encryptMindspaceContent(content, key, salt);
+    const privateContent = await encryptPrivateVaultMindspaceContent(content, key, mindspace.id);
     mindspace.private = true;
     mindspace.privateContent = privateContent;
     delete mindspace.content;
@@ -1598,7 +1877,7 @@ async function migrateLegacyPrivateMindspaces() {
         if (mindspace.privatePassword) {
             if (!mindspace.privateContent) {
                 const salt = crypto.getRandomValues(new Uint8Array(16));
-                const key = await deriveMindspaceKey(mindspace.privatePassword, salt);
+                const key = await deriveLegacyMindspaceKey(mindspace.privatePassword, salt);
                 mindspace.privateContent = await encryptMindspaceContent(
                     sanitizeMindspaceContent(mindspace.content || ""),
                     key,
@@ -1622,7 +1901,7 @@ async function migrateLegacyPrivateMindspaces() {
     if (changed) await saveMindspaces(mindspaces);
 }
 
-async function verifyMindspacePassword(mindspace) {
+async function verifyMindspaceAccess(mindspace) {
     if (!mindspace.private) return true;
 
     return (await promptToUnlockMindspace(mindspace)) !== null;
@@ -1639,11 +1918,10 @@ async function persistMindspaceDocument(mindspaceId, state) {
         if (!key || !mindspace.privateContent) {
             throw new Error("The private MindSpace is locked and cannot be saved.");
         }
-        mindspace.privateContent = await encryptMindspaceContent(
-            content,
-            key,
-            base64ToBytes(mindspace.privateContent.salt)
-        );
+        if (mindspace.privateContent.version !== 3) {
+            throw new Error("The private MindSpace must be migrated before it can be saved.");
+        }
+        mindspace.privateContent = await encryptPrivateVaultMindspaceContent(content, key, mindspace.id);
         delete mindspace.content;
     } else {
         mindspace.content = content;
@@ -1780,9 +2058,9 @@ privatePasswordForm.addEventListener("submit", async (event) => {
         return;
     }
 
-    const password = privatePasswordInput.value;
+    const pin = privatePasswordInput.value;
     event.preventDefault();
-    if (!/^\d{4}$/.test(password)) {
+    if (!/^\d{4}$/.test(pin)) {
         privatePasswordSlots.forEach((slot) => {
             slot.classList.add("is-invalid");
             window.setTimeout(() => slot.classList.remove("is-invalid"), 650);
@@ -1792,8 +2070,8 @@ privatePasswordForm.addEventListener("submit", async (event) => {
 
     if (privatePasswordValidator) {
         try {
-            if (!(await privatePasswordValidator(password))) {
-                privatePasswordError.textContent = "Incorrect password. Please try again.";
+            if (!(await privatePasswordValidator(pin))) {
+                privatePasswordError.textContent = "Incorrect PIN. Please try again.";
                 privatePasswordError.hidden = false;
                 privatePasswordInput.value = "";
                 privatePasswordSlots.forEach((slot) => {
@@ -1805,8 +2083,8 @@ privatePasswordForm.addEventListener("submit", async (event) => {
                 return;
             }
         } catch (error) {
-            console.error("Could not verify the MindSpace password.", error);
-            privatePasswordError.textContent = "Could not unlock this MindSpace. Please try again.";
+            console.error("Could not verify the legacy MindSpace PIN.", error);
+            privatePasswordError.textContent = "Could not migrate this private MindSpace. Please try again.";
             privatePasswordError.hidden = false;
             return;
         }
@@ -1828,7 +2106,7 @@ privatePasswordInput.addEventListener("input", () => {
     });
     privatePasswordError.textContent = containsNonDigit
         ? "Only numbers are allowed."
-        : "Incorrect password. Please try again.";
+        : "Incorrect PIN. Please try again.";
     privatePasswordError.hidden = !containsNonDigit;
     if (privatePasswordInput.value.length === 4 && privatePasswordValidator) {
         privatePasswordForm.requestSubmit();
@@ -1922,7 +2200,7 @@ function showLockedMindspaceDocument(mindspace) {
     encryptedText.className = "document-editor encrypted-preview";
     encryptedText.setAttribute("role", "note");
     encryptedText.setAttribute("aria-label", "Encrypted MindSpace text");
-    if (mindspace.privateContent.version === 2) {
+    if ([2, 3].includes(mindspace.privateContent.version)) {
         encryptedText.innerHTML = sanitizeMindspaceContent(mindspace.privateContent.preview);
     } else {
         encryptedText.textContent = mindspace.privateContent.ciphertext;
@@ -2240,23 +2518,13 @@ async function initializeMindspaces() {
     }
 
     if (openedMindspace && openedMindspace.private) {
-        const unlocked = await promptToUnlockMindspace(openedMindspace);
-        if (!unlocked) {
-            const homeUrl = new URL(window.location.href);
-            homeUrl.searchParams.delete("mindspaceId");
-            homeUrl.searchParams.delete("mindspace");
-            window.history.replaceState({}, "", homeUrl);
-            mindspaceId = null;
-            renderMindspaces();
-            return;
-        }
-
-        unlockedMindspaceKeys.set(openedMindspace.id, unlocked.key);
-        rememberOpenedMindspace(openedMindspace.id);
-        showMindspaceDocument(openedMindspace, unlocked.content);
-        mindspaceEditWrapper.hidden = false;
-        startMindspaceIdleTimer(openedMindspace.id);
-        await animateMainViewEntrance();
+        const homeUrl = new URL(window.location.href);
+        homeUrl.searchParams.delete("mindspaceId");
+        homeUrl.searchParams.delete("mindspace");
+        window.history.replaceState({}, "", homeUrl);
+        mindspaceId = null;
+        accountSyncStatus.textContent = "Open this private MindSpace from the list to authenticate with your device.";
+        renderMindspaces();
         return;
     }
 
@@ -2374,7 +2642,7 @@ async function handleOpenedMindspaceEdit(mode) {
     if (!mindspace) return;
 
     await flushMindspaceDocumentSave(mindspace.id);
-    if ((mode === "delete" || mode === "rename") && !(await verifyMindspacePassword(mindspace))) {
+    if ((mode === "delete" || mode === "rename") && !(await verifyMindspaceAccess(mindspace))) {
         setMindspaceEditMode(null);
         return;
     }
@@ -2386,7 +2654,7 @@ async function handleOpenedMindspaceEdit(mode) {
         if (title) updateOpenedMindspaceTitle(title, mindspace);
         setMindspaceEditMode(null);
     } else if (mode === "private") {
-        if (!(await setMindspacePrivate(mindspace, true))) {
+        if (!(await setMindspacePrivate(mindspace))) {
             setMindspaceEditMode(null);
             return;
         }
@@ -2519,7 +2787,7 @@ async function applyMindspaceCardAction(action, mindspaceId, link) {
 
     await flushMindspaceDocumentSave(mindspace.id);
     if ((action === "rename" || action === "delete") &&
-        !(await verifyMindspacePassword(mindspace))) return;
+        !(await verifyMindspaceAccess(mindspace))) return;
 
     if (action === "favorite") {
         mindspace.favorite = !mindspace.favorite;
@@ -2527,7 +2795,7 @@ async function applyMindspaceCardAction(action, mindspaceId, link) {
         openFavoriteIconDialog(mindspace);
         return;
     } else if (action === "private") {
-        if (!(await setMindspacePrivate(mindspace, true))) return;
+        if (!(await setMindspacePrivate(mindspace))) return;
     } else if (action === "rename") {
         startInlineRename(link, mindspace);
         return;
@@ -2649,13 +2917,13 @@ main.addEventListener("click", async (event) => {
     }
     event.preventDefault();
     if ((mindspaceEditMode === "rename" || mindspaceEditMode === "delete") &&
-        !(await verifyMindspacePassword(selectedMindspace))) return;
+        !(await verifyMindspaceAccess(selectedMindspace))) return;
     await flushMindspaceDocumentSave(selectedMindspace.id);
 
     if (mindspaceEditMode === "favorite") {
         selectedMindspace.favorite = !selectedMindspace.favorite;
     } else if (mindspaceEditMode === "private") {
-        if (!(await setMindspacePrivate(selectedMindspace, true))) return;
+        if (!(await setMindspacePrivate(selectedMindspace))) return;
     } else if (mindspaceEditMode === "rename") {
         startInlineRename(link, selectedMindspace);
         return;
@@ -3072,7 +3340,7 @@ sidebarSettingsBack.addEventListener("click", () => {
     restoreSidebarAfterFunction();
 });
 accountPasskeyAction.addEventListener("click", openAccountAuth);
-accountRecoverySetupPreview.addEventListener("click", () => openAccountPrototypeDialog("recoverySetup"));
+accountRecoverySetupPreview.addEventListener("click", replacePrivateVaultRecoveryKey);
 accountRecoveryRestorePreview.addEventListener("click", () => openAccountPrototypeDialog("recoveryRestore"));
 accountPrfPreview.addEventListener("click", () => {
     const showLimitation = accountPrfPreview.getAttribute("aria-pressed") !== "true";
@@ -3175,7 +3443,7 @@ deleteConfirmation.addEventListener("click", (event) => {
     dismissEscapeModes();
 });
 
-[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, privateVaultDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("close", unlockPageScrollForModal);
 });
 
@@ -3191,6 +3459,12 @@ if (navigator.virtualKeyboard) {
 privatePasswordDialog.addEventListener("click", (event) => {
     if (event.target !== privatePasswordDialog) return;
     closeMindspaceModal(privatePasswordDialog, "cancel");
+    dismissEscapeModes();
+});
+
+privateVaultDialog.addEventListener("click", (event) => {
+    if (event.target !== privateVaultDialog) return;
+    closeMindspaceModal(privateVaultDialog, "cancel");
     dismissEscapeModes();
 });
 
@@ -3277,7 +3551,7 @@ document.addEventListener("keydown", (event) => {
         }
         const modalIsOpen = deleteConfirmation.open || backupConfirmation.open ||
             accountAuthDialog.open || accountPrototypeDialog.open ||
-            privatePasswordDialog.open || favoriteIconDialog.open;
+            privatePasswordDialog.open || privateVaultDialog.open || favoriteIconDialog.open;
         if (!document.body.classList.contains("document-open") && !modalIsOpen) event.preventDefault();
     }
 
