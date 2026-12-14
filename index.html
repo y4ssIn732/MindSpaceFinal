@@ -114,7 +114,7 @@
                     </button>
                     <section class="account-preview" aria-labelledby="account-preview-title">
                         <h2 id="account-preview-title">Account &amp; Sync</h2>
-                        <p class="account-preview-note">Sign in with a passkey or a one-time email code. Cloud sync is not connected yet.</p>
+                        <p class="account-preview-note">Sign in with a passkey or a one-time email code. Automatic sync is not connected yet.</p>
                         <div class="account-preview-actions" role="group" aria-label="Account actions">
                             <button id="account-passkey-action" class="sidebar-action-button" type="button">
                                 <i class="bi bi-fingerprint function-icon" aria-hidden="true"></i>
@@ -194,6 +194,56 @@
             </div>
         </form>
     </dialog>
+    <dialog id="import-confirmation" class="popup-panel popup-dialog" aria-labelledby="import-confirmation-message" aria-describedby="import-confirmation-details">
+        <form method="dialog">
+            <p id="import-confirmation-preview" hidden>Preview only. No MindSpaces will be copied.</p>
+            <p id="import-confirmation-message">Copy the non-private MindSpaces in this browser to your account?</p>
+            <p id="import-confirmation-account" hidden></p>
+            <p id="import-confirmation-details">They will be stored unencrypted in your account. Private MindSpaces stay in this browser. Close other MindSpace tabs before continuing.</p>
+            <div class="delete-confirmation-actions">
+                <button type="submit" value="yes">Copy</button>
+                <button type="submit" value="no" autofocus>Not now</button>
+            </div>
+        </form>
+    </dialog>
+    <dialog id="conflict-dialog" class="popup-panel popup-dialog" aria-labelledby="conflict-title" aria-describedby="conflict-instructions">
+        <form id="conflict-form" method="dialog">
+            <p id="conflict-preview" hidden>Preview only. No MindSpaces will be changed.</p>
+            <h2 id="conflict-title" tabindex="-1" autofocus>Compare versions</h2>
+            <p id="conflict-instructions">Choose a starting version. You can edit its name and text before confirming.</p>
+            <div class="conflict-versions">
+                <section class="conflict-version" aria-labelledby="conflict-local-title">
+                    <h3 id="conflict-local-title">This device</h3>
+                    <p id="conflict-local-name"></p>
+                    <p id="conflict-local-favorite" class="conflict-favorite"></p>
+                    <div id="conflict-local-content" class="conflict-content"></div>
+                    <button id="conflict-use-local" type="button" aria-controls="conflict-result" aria-pressed="false">Use as starting version</button>
+                </section>
+                <section class="conflict-version" aria-labelledby="conflict-account-title">
+                    <h3 id="conflict-account-title">Account</h3>
+                    <p id="conflict-account-name"></p>
+                    <p id="conflict-account-favorite" class="conflict-favorite"></p>
+                    <div id="conflict-account-content" class="conflict-content"></div>
+                    <button id="conflict-use-account" type="button" aria-controls="conflict-result" aria-pressed="false">Use as starting version</button>
+                </section>
+            </div>
+            <section id="conflict-result" aria-labelledby="conflict-result-title" hidden>
+                <h3 id="conflict-result-title">Result</h3>
+                <label class="account-auth-field" for="conflict-result-name">
+                    Name
+                    <input id="conflict-result-name" type="text" required>
+                </label>
+                <p id="conflict-result-favorite" class="conflict-favorite"></p>
+                <span id="conflict-result-content-label">Text</span>
+                <div id="conflict-result-content" class="conflict-content" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="conflict-result-content-label"></div>
+                <p id="conflict-error" role="alert" hidden></p>
+            </section>
+            <div class="delete-confirmation-actions">
+                <button id="conflict-confirm" type="submit" value="confirm" disabled>Confirm</button>
+                <button type="submit" value="cancel" formnovalidate>Cancel</button>
+            </div>
+        </form>
+    </dialog>
     <dialog id="account-auth-dialog" class="popup-panel popup-dialog" aria-labelledby="account-auth-title">
         <h2 id="account-auth-title">MindSpace Account</h2>
         <p>Use a passkey or a one-time code sent to your email. MindSpace never asks for your device account password.</p>
@@ -215,10 +265,11 @@
             <p id="account-auth-email-label"></p>
             <div class="account-auth-actions">
                 <button id="account-auth-register" type="button">Add a passkey</button>
+                <button id="account-auth-import" type="button">Copy local MindSpaces</button>
                 <button id="account-auth-sign-out" type="button">Sign out</button>
             </div>
         </section>
-        <p class="account-prototype-disclaimer">A one-time email code verifies your address and signs you in. Your MindSpaces remain on this device until cloud sync is implemented.</p>
+        <p class="account-prototype-disclaimer">A one-time email code verifies your address and signs you in. Copying is a one-time action; automatic synchronization is not connected.</p>
         <form method="dialog" class="delete-confirmation-actions">
             <button type="submit" value="close">Close</button>
         </form>

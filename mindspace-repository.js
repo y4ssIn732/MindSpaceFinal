@@ -16,7 +16,14 @@ function validateMindspaceCollection(mindspaces) {
     }
 }
 
-export function createLocalMindspaceRepository(storage) {
+export class LocalMindspacesChangedError extends Error {
+    constructor() {
+        super("MindSpaces changed in another tab. Preserve any unsaved text and reload before trying again.");
+        this.name = "LocalMindspacesChangedError";
+    }
+}
+
+export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
     let mindspaces = [];
     let initialized = false;
 
@@ -26,22 +33,46 @@ export function createLocalMindspaceRepository(storage) {
         }
     }
 
-    async function replaceAll(nextMindspaces) {
-        ensureInitialized();
+    function readStoredMindspaces() {
+        const storedMindspaces = storage.getItem(mindspacesStorageKey);
+        const loadedMindspaces = storedMindspaces === null ? [] : JSON.parse(storedMindspaces);
+        validateMindspaceCollection(loadedMindspaces);
+        return loadedMindspaces;
+    }
+
+    function replaceIfUnchanged(expectedMindspaces, nextMindspaces) {
+        validateMindspaceCollection(expectedMindspaces);
         validateMindspaceCollection(nextMindspaces);
+        if (JSON.stringify(readStoredMindspaces()) !== JSON.stringify(expectedMindspaces)) {
+            throw new LocalMindspacesChangedError();
+        }
         const nextSnapshot = cloneMindspaces(nextMindspaces);
         storage.setItem(mindspacesStorageKey, JSON.stringify(nextSnapshot));
         mindspaces = nextSnapshot;
         return cloneMindspaces(mindspaces);
     }
 
+    function withWriteLock(callback) {
+        return locks ? locks.request("mindspace-local-write", { mode: "exclusive" }, callback) : callback();
+    }
+
+    async function replaceAll(nextMindspaces, { expectedMindspaces = null } = {}) {
+        ensureInitialized();
+        validateMindspaceCollection(nextMindspaces);
+        const nextSnapshot = cloneMindspaces(nextMindspaces);
+        const expected = expectedMindspaces === null ? null : cloneMindspaces(expectedMindspaces);
+        return withWriteLock(() => {
+            if (expected !== null) return replaceIfUnchanged(expected, nextSnapshot);
+            storage.setItem(mindspacesStorageKey, JSON.stringify(nextSnapshot));
+            mindspaces = nextSnapshot;
+            return cloneMindspaces(mindspaces);
+        });
+    }
+
     return {
         async initialize() {
             if (!initialized) {
-                const storedMindspaces = storage.getItem(mindspacesStorageKey);
-                const loadedMindspaces = storedMindspaces === null ? [] : JSON.parse(storedMindspaces);
-                validateMindspaceCollection(loadedMindspaces);
-                mindspaces = cloneMindspaces(loadedMindspaces);
+                mindspaces = cloneMindspaces(readStoredMindspaces());
                 initialized = true;
             }
             return cloneMindspaces(mindspaces);
@@ -67,7 +98,7 @@ export function createLocalMindspaceRepository(storage) {
             if (mindspaces.some((item) => item.id === mindspace.id)) {
                 throw new Error(`MindSpace "${mindspace.id}" already exists.`);
             }
-            await replaceAll([...mindspaces, mindspace]);
+            await replaceAll([...mindspaces, mindspace], { expectedMindspaces: mindspaces });
             return cloneMindspaces([mindspace])[0];
         },
         async update(id, mindspace) {
@@ -80,7 +111,7 @@ export function createLocalMindspaceRepository(storage) {
 
             const updatedMindspaces = [...mindspaces];
             updatedMindspaces[index] = mindspace;
-            await replaceAll(updatedMindspaces);
+            await replaceAll(updatedMindspaces, { expectedMindspaces: mindspaces });
             return cloneMindspaces([mindspace])[0];
         },
         async delete(id) {
@@ -90,7 +121,17 @@ export function createLocalMindspaceRepository(storage) {
 
             const updatedMindspaces = [...mindspaces];
             updatedMindspaces.splice(index, 1);
-            await replaceAll(updatedMindspaces);
+            await replaceAll(updatedMindspaces, { expectedMindspaces: mindspaces });
+        },
+        async withExclusiveAccess(callback) {
+            ensureInitialized();
+            if (!locks) {
+                throw new Error("Copying MindSpaces requires a browser with Web Locks support.");
+            }
+            return withWriteLock(() => callback({
+                read: () => cloneMindspaces(readStoredMindspaces()),
+                replaceIfUnchanged
+            }));
         },
         replaceAll
     };

@@ -2,9 +2,9 @@
 
 [Open MindSpace](https://y4ssin732.github.io/MindSpaceFinal/)
 
-MindSpace is a browser-first notes prototype. Create MindSpaces, edit and format their text, search and favorite them, and protect individual spaces. Changes are saved locally in the current browser; they are not synced between devices. Clearing browser data can remove saved MindSpaces.
+MindSpace is a browser-first notes prototype. Create MindSpaces, edit and format their text, search and favorite them, and protect individual spaces. Changes are saved locally in the current browser. After signing in, a user can explicitly copy non-private MindSpaces to their account once; later changes are not automatically synced, and account-only MindSpaces are not yet loaded on other devices. Clearing browser data can remove saved MindSpaces.
 
-MindSpace persistence is accessed through an asynchronous repository boundary. The local adapter still uses browser storage and keeps a loaded in-memory snapshot for rendering; this boundary is preparation for changing the persistence layer, not a backend connection. Private content is encrypted in the browser. Account sign-in does not sync MindSpaces, and private names are not yet encrypted.
+MindSpace persistence is accessed through an asynchronous repository boundary. The local adapter uses browser storage and keeps a loaded in-memory snapshot for rendering; the one-time public import also uses the Firestore adapter. Private content is encrypted in the browser and stays local; private names are not yet encrypted.
 
 ## Local development
 
@@ -16,10 +16,17 @@ MindSpace persistence is accessed through an asynchronous repository boundary. T
 - Run `npm run build` to create the deployable website in `dist/`.
 - Run `npm run preview` to serve the production build locally.
 
+Use Vite rather than a static Live Server when testing account features: the browser cannot resolve the Firebase package imports directly. Browser storage is separate for different origins, including `localhost:5173` and `127.0.0.1:5500`.
+
+To preview the local-import confirmation without copying data, open `http://localhost:5173/MindSpaceFinal/?preview=import-confirmation` while Vite is running. This preview is available only in development.
+
+To preview the conflict comparison using fictional versions, open `http://localhost:5173/MindSpaceFinal/?preview=conflict` in Vite development. Choose either version as the starting point and optionally edit its name and text; its favorite setting and icon are retained. The preview never writes the result.
+
 Email-based account access now uses a six-digit one-time code sent through Resend; the code is entered in MindSpace and verifies the email while signing in. The message contains no sign-in link. A passkey can be registered after the first code sign-in and used for subsequent sign-ins. Passkey registration requires a signed-in, email-verified account. In Vite development, Firebase Auth and the passkey Cloud Function use local emulators; the production client targets the MindSpace Firebase project.
-Account authentication does not sync MindSpaces yet: the website still uses the local repository, and all notes remain in the current browser.
+Account authentication does not automatically sync MindSpaces. The website continues to use the local repository for editing, and the optional one-time copy stores non-private records in Firestore without client-side encryption.
 The Firebase Email Link provider is no longer used by the local client. Disable it in Firebase Authentication only after deploying this code, so the currently published site is not broken during the transition.
 Email codes are sent by Resend. Verify the sender domain with Resend, then set `RESEND_API_KEY`, `EMAIL_FROM`, and a generated `EMAIL_OTP_HMAC_SECRET` using Firebase Secret Manager before deploying. The code expires after 10 minutes, is stored only as a keyed digest, and allows at most five guesses; send and verify routes are rate-limited. Never commit or share these secrets. The GitHub Pages origin must remain authorized. The GitHub Pages workflow builds and deploys `dist/` under `/MindSpaceFinal/`; the current beta origin is `https://y4ssin732.github.io`. Passkeys registered there will need to be registered again if the site later moves to a different domain.
+For local emulator-only passkey tests, put non-working placeholder values for these three variables in `functions/.secret.local` to prevent the emulator from trying to fetch production secrets. This ignored file must never contain production secrets. Placeholder values do not send email; use an emulator-only verified test account instead. Emulator accounts are temporary unless explicitly exported.
 Cloud Functions are configured for Node.js 22 in `europe-west3`, but have not been deployed. Deploying them requires the Firebase Blaze plan and production IAM configuration. Before deployment, configure Firestore TTL for the `expiresAt` field in `webauthnChallenges`, `webauthnRateLimits`, and `emailVerificationCodes`, and review the auth protocol and rate limits. No Firebase data has been deployed or changed by these local tests.
 The Firebase Web SDK configuration is public client configuration. Firebase Analytics is not initialized by the website, and server credentials must never be placed in browser files.
 
@@ -55,6 +62,10 @@ Firebase Auth web providers do not include a native WebAuthn passkey provider. M
 `functions/index.js` accepts only `http://localhost:5173` and `https://y4ssin732.github.io`, with `localhost` and `y4ssin732.github.io` as their RP IDs. Select and keep the production origin/RP ID before enrolling real passkeys; changing domains later makes existing credentials unusable.
 The emulator tests check origin restrictions, verified-email enrollment, passkey options, and one-time challenges. They do not execute a real WebAuthn ceremony or validate production token signatures. Browser tests with a virtual authenticator and server-side tests for invalid signatures, wrong origin/RP ID, expired/replayed challenges, and user-verification failures are still required before real users enroll.
 
+A one-off local browser smoke test with a virtual authenticator completed passkey registration, sign-out, and sign-in against the emulators. It used an emulator-only verified account rather than the email-code flow; it does not replace automated coverage, real-device tests, or production-token verification.
+
+A separate isolated browser smoke test covered private-space setup and opening with PRF, recovery-key rejection and unlock without PRF, and legacy PIN migration including cancellation and reopening after migration. It used virtual authenticators and emulator-only test data; real authenticators, backup restoration, and end-to-end account recovery still need testing.
+
 **Recovery behavior chosen:** The recovery key must also restore account access after every passkey is lost, in addition to unlocking the private vault. This requires a separate challenge-response protocol; the raw key must never be sent to or stored by the backend. The user keeps the same key until explicitly rotating it; each recovery attempt uses a new one-time challenge. This is a product requirement, not an implemented or audited protocol.
 
 References: [W3C WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/), [Firebase custom tokens](https://firebase.google.com/docs/auth/admin/create-custom-tokens), [Firebase Auth Emulator](https://firebase.google.com/docs/emulator-suite/connect_auth).
@@ -74,7 +85,11 @@ References: [W3C WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/), [Firebase
 
 ### Firebase adapter and authentication test
 
-`mindspace-firestore-repository.js` implements the same repository operations as the local adapter and maps each `id` to its Firestore document ID. It currently accepts public MindSpaces only; private ciphertext syncing and the locked-vault UI described above are not implemented. The website still selects the local adapter, so this module is not yet connected to the UI or any real account.
+`mindspace-firestore-repository.js` implements the same repository operations as the local adapter and maps each `id` to its Firestore document ID. It currently accepts public MindSpaces only; private ciphertext syncing and the locked-vault UI described above are not implemented. Editing still uses the local adapter; the account dialog can initiate a one-time copy using the Firestore adapter.
+
+The one-time import asks for confirmation and displays the verified account email. Missing public records are created, identical records are left unchanged, and different records with the same ID are presented for selection or manual merging. Private records are excluded. The account version is checked transactionally and the local version is rechecked under a Web Lock before a resolution is applied; changing either version stops the affected resolution. Web Locks are required for importing. Close other MindSpace tabs before copying: older versions or other code that do not honor the lock cannot be made atomic with Firestore. The cloud and browser writes are separate, so interruption or a storage error can leave a partially completed copy; the originals are not discarded without confirmation, and retrying may present the conflict again. When Web Locks are available, local writes from current tabs reject stale snapshots rather than silently overwrite them; preserve unsaved text before reloading after such an error.
+
+Automatic or offline synchronization, loading account-only MindSpaces on another device, and deletion handling are not implemented. Do not use the Firestore `replaceAll` operation for synchronization: a stale collection can overwrite or delete newer account records.
 
 `npm run test:auth` starts the Auth and Firestore emulators and tests sign-in using an emulator-only custom token, sign-out, repeat sign-in, and repository access. The fake token has an invalid signature and is accepted only because the emulator skips signature/expiry validation; it must never be used in production. This tests the Firebase UID handoff, not WebAuthn verification or passkeys.
 
