@@ -60,6 +60,7 @@ const deleteConfirmation = document.getElementById("delete-confirmation");
 const backupConfirmation = document.getElementById("backup-confirmation");
 const conflictDialog = document.getElementById("conflict-dialog");
 const conflictForm = document.getElementById("conflict-form");
+const conflictInstructions = document.getElementById("conflict-instructions");
 const conflictPreview = document.getElementById("conflict-preview");
 const conflictResult = document.getElementById("conflict-result");
 const conflictResultName = document.getElementById("conflict-result-name");
@@ -79,6 +80,20 @@ const conflictVersions = {
         favorite: document.getElementById("conflict-account-favorite"),
         content: document.getElementById("conflict-account-content"),
         button: document.getElementById("conflict-use-account")
+    },
+    previousLocal: {
+        section: document.getElementById("conflict-previous-local"),
+        name: document.getElementById("conflict-previous-local-name"),
+        favorite: document.getElementById("conflict-previous-local-favorite"),
+        content: document.getElementById("conflict-previous-local-content"),
+        button: document.getElementById("conflict-use-previous-local")
+    },
+    previousAccount: {
+        section: document.getElementById("conflict-previous-account"),
+        name: document.getElementById("conflict-previous-account-name"),
+        favorite: document.getElementById("conflict-previous-account-favorite"),
+        content: document.getElementById("conflict-previous-account-content"),
+        button: document.getElementById("conflict-use-previous-account")
     }
 };
 const accountPrototypeDialog = document.getElementById("account-prototype-dialog");
@@ -1523,7 +1538,7 @@ function describeConflictFavorite(mindspace) {
 
 function selectConflictVersion(source) {
     if (!conflictState) throw new Error("No MindSpace conflict is open.");
-    if (conflictState.selected) {
+    if (conflictState.selected && conflictState.versions[conflictState.selected]) {
         conflictState.drafts[conflictState.selected] = {
             name: conflictResultName.value,
             content: sanitizeMindspaceContent(conflictResultContent.innerHTML),
@@ -1534,31 +1549,43 @@ function selectConflictVersion(source) {
     const version = conflictState.versions[source];
     const draft = conflictState.drafts[source];
     conflictState.selected = source;
+    conflictResultName.disabled = version === null;
+    Object.entries(conflictVersions).forEach(([key, elements]) => {
+        elements.button.setAttribute("aria-pressed", String(key === source));
+    });
+    conflictError.hidden = true;
+    conflictConfirm.disabled = false;
+    if (version === null) {
+        conflictResult.hidden = true;
+        return;
+    }
     conflictState.contentChanged = draft ? draft.contentChanged : false;
     conflictEditorState = { tabIndentations: [], listNesting: null, pendingListSpace: null };
     conflictResultName.value = draft ? draft.name : version.name;
     conflictResultContent.innerHTML = draft ? draft.content : sanitizeMindspaceContent(version.content || "");
     conflictResultFavorite.textContent = describeConflictFavorite(version);
-    document.getElementById("conflict-result-title").textContent =
-        `Result · Starting version: ${source === "local" ? "This device" : "Account"}`;
-    Object.entries(conflictVersions).forEach(([key, elements]) => {
-        elements.button.setAttribute("aria-pressed", String(key === source));
-    });
-    conflictError.hidden = true;
+    const sourceLabels = {
+        local: "This device", account: "Account",
+        previousLocal: "Earlier device version", previousAccount: "Earlier account version"
+    };
+    document.getElementById("conflict-result-title").textContent = `Result · Starting version: ${sourceLabels[source]}`;
     conflictResult.hidden = false;
-    conflictConfirm.disabled = false;
     conflictResult.scrollIntoView({ block: "nearest" });
 }
 
-export function requestMindspaceConflictResolution({ local, account }) {
+export function requestMindspaceConflictResolution({ local, account, previousLocal, previousAccount }) {
     if (conflictDialog.open) throw new Error("A MindSpace conflict is already open.");
-    if (!isValidMindspace(local) || !isValidMindspace(account) ||
-        local.private !== false || account.private !== false || !local.id || local.id !== account.id) {
-        throw new TypeError("A conflict requires two non-private versions of the same MindSpace.");
+    const versions = [local, account, previousLocal, previousAccount];
+    const present = versions.filter((version) => version !== null && version !== undefined);
+    if (present.length === 0 || local === undefined || account === undefined ||
+        present.some((version) => !isValidMindspace(version) || version.private !== false || !version.id) ||
+        present.some((version) => version.id !== present[0].id)) {
+        throw new TypeError("A conflict requires public versions or a deletion of the same MindSpace.");
     }
 
     conflictState = {
-        versions: { local: { ...local }, account: { ...account } },
+        versions: Object.fromEntries(Object.entries({ local, account, previousLocal, previousAccount })
+            .map(([key, version]) => [key, version ? { ...version } : version])),
         drafts: {},
         selected: null,
         contentChanged: false,
@@ -1566,14 +1593,24 @@ export function requestMindspaceConflictResolution({ local, account }) {
     };
     Object.entries(conflictVersions).forEach(([key, elements]) => {
         const version = conflictState.versions[key];
-        elements.name.textContent = version.name;
-        elements.favorite.textContent = describeConflictFavorite(version);
-        elements.content.innerHTML = sanitizeMindspaceContent(version.content || "");
+        if (elements.section) {
+            elements.section.hidden = version === undefined;
+            if (version === undefined) return;
+        }
+        elements.name.textContent = version ? version.name : "Deleted";
+        elements.favorite.textContent = version ? describeConflictFavorite(version) : "";
+        elements.content.hidden = version === null;
+        elements.content.innerHTML = version ? sanitizeMindspaceContent(version.content || "") : "";
+        elements.button.textContent = version ? "Use as starting version" : "Accept deletion";
         elements.button.setAttribute("aria-pressed", "false");
     });
     conflictResult.hidden = true;
+    conflictResultName.disabled = false;
     conflictConfirm.disabled = true;
     conflictError.hidden = true;
+    conflictInstructions.textContent = local && account
+        ? "Choose a starting version. You can edit its name and text before confirming."
+        : "One version was deleted. Choose whether to keep the other version or accept the deletion.";
     conflictDialog.returnValue = "cancel";
     conflictDialog.scrollTop = 0;
 
@@ -1636,17 +1673,23 @@ conflictForm.addEventListener("submit", (event) => {
         closeMindspaceModal(conflictDialog, "cancel");
         return;
     }
+    const selected = conflictState.versions[conflictState.selected];
+    if (selected === null) {
+        conflictState.resolution = { mindspace: null };
+        closeMindspaceModal(conflictDialog, "confirm");
+        return;
+    }
     if (!conflictResultName.value.trim()) {
         conflictError.textContent = "Enter a name for the result.";
         conflictError.hidden = false;
         conflictResultName.focus();
         return;
     }
-    const selected = conflictState.versions[conflictState.selected];
-    conflictState.resolution = { ...selected, name: conflictResultName.value };
+    const mindspace = { ...selected, name: conflictResultName.value };
     if (conflictState.contentChanged) {
-        conflictState.resolution.content = sanitizeMindspaceContent(conflictResultContent.innerHTML);
+        mindspace.content = sanitizeMindspaceContent(conflictResultContent.innerHTML);
     }
+    conflictState.resolution = { mindspace };
     closeMindspaceModal(conflictDialog, "confirm");
 });
 
@@ -3695,7 +3738,7 @@ if (emailLinkParameters.get("mode") === "signIn" && emailLinkParameters.has("oob
     openAccountAuth();
 }
 
-if (import.meta.env?.DEV && emailLinkParameters.get("preview") === "conflict") {
+if (import.meta.env?.DEV && ["conflict", "conflict-deletion", "conflict-changed"].includes(emailLinkParameters.get("preview"))) {
     conflictPreview.hidden = false;
     const local = {
         id: "preview-conflict",
@@ -3711,7 +3754,13 @@ if (import.meta.env?.DEV && emailLinkParameters.get("preview") === "conflict") {
         favorite: false,
         content: "<p>Bread</p>"
     };
-    requestMindspaceConflictResolution({ local, account }).catch((error) => {
+    const preview = emailLinkParameters.get("preview");
+    requestMindspaceConflictResolution({
+        local,
+        account: preview === "conflict-deletion" ? null : account,
+        previousLocal: preview === "conflict-changed" ? { ...local, name: "Earlier ideas" } : undefined,
+        previousAccount: preview === "conflict-changed" ? { ...account, name: "Earlier shopping" } : undefined
+    }).catch((error) => {
         console.error("Could not open the conflict preview.", error);
     });
 }

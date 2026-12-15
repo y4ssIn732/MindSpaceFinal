@@ -493,4 +493,10 @@ test("reconciles isolated local devices through Firestore and preserves offline 
     assert.equal(result.conflicts[0].local.name, "Offline edit");
     assert.equal(result.conflicts[0].account.mindspace.name, "Other device");
     assert.equal(first.local.getSnapshot()[0].name, "Offline edit");
+    const merged = { ...original, name: "Merged" };
+    const resolution = await first.sync.resolveConflict(result.conflicts[0], merged);
+    assert.equal(resolution.status, "resolved");
+    assert.deepEqual(first.local.getSnapshot(), [merged]);
+    assert.deepEqual(await second.sync.synchronize(), { conflicts: [], retryIds: [] });
+    assert.deepEqual(second.local.getSnapshot(), [merged]);
 });

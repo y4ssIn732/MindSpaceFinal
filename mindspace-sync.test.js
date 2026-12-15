@@ -37,6 +37,7 @@ function createAccount() {
     return {
         afterWrite: null,
         async list() { return clone([...records.values()]); },
+        async get(id) { return clone(records.get(id) || null); },
         async compareAndSet(id, expected, mindspace) {
             const current = records.get(id) || null;
             if ((current ? current.revision : null) !== expected) {
@@ -277,4 +278,158 @@ test("serializes concurrent sync runs without blocking local edits", async () =>
     assert.deepEqual(await first, { conflicts: [], retryIds: [] });
     assert.deepEqual(await second, { conflicts: [], retryIds: [] });
     assert.equal((await account.list())[0].mindspace.name, "Edited");
+});
+
+async function createEditConflict() {
+    const account = createAccount();
+    const first = await createDevice(account);
+    const second = await createDevice(account);
+    await first.local.create(space("one"));
+    await first.sync.synchronize();
+    await second.sync.synchronize();
+    await first.local.update("one", space("one", "Account edit"));
+    await second.local.update("one", space("one", "Local edit"));
+    await first.sync.synchronize();
+    const { conflicts } = await second.sync.synchronize();
+    return { account, first, second, conflict: conflicts[0] };
+}
+
+test("conflict resolution saves a merged version and clears the conflict", async () => {
+    const { account, second, conflict } = await createEditConflict();
+    const merged = space("one", "Merged");
+    const result = await second.sync.resolveConflict(conflict, merged);
+    assert.equal(result.status, "resolved");
+    assert.deepEqual(second.local.getSnapshot(), [merged]);
+    assert.deepEqual((await account.list())[0].mindspace, merged);
+    const state = await readState(second.local);
+    assert.equal(state.syncConflicts, undefined);
+    assert.deepEqual(state.syncBase, await account.list());
+});
+
+test("a deletion conflict can be resolved by accepting deletion or retaining the edit", async () => {
+    for (const keep of [false, true]) {
+        const account = createAccount();
+        const first = await createDevice(account);
+        const second = await createDevice(account);
+        await first.local.create(space("one"));
+        await first.sync.synchronize();
+        await second.sync.synchronize();
+        await second.local.update("one", space("one", "Offline edit"));
+        await first.local.delete("one");
+        await first.sync.synchronize();
+        const conflict = (await second.sync.synchronize()).conflicts[0];
+        const choice = keep ? conflict.local : null;
+        assert.equal((await second.sync.resolveConflict(conflict, choice)).status, "resolved");
+        assert.deepEqual(second.local.getSnapshot(), choice ? [choice] : []);
+        assert.deepEqual((await account.list())[0].mindspace, choice);
+    }
+});
+
+test("conflict resolution rejects changes made after the dialog was opened", async () => {
+    const { account, first, second, conflict } = await createEditConflict();
+    await second.local.update("one", space("one", "New local edit"));
+    assert.deepEqual(await second.sync.resolveConflict(conflict, conflict.account.mindspace),
+        { status: "local-changed" });
+    assert.equal((await account.list())[0].mindspace.name, "Account edit");
+    await second.local.update("one", conflict.local);
+    await first.local.update("one", space("one", "New account edit"));
+    await first.sync.synchronize();
+    const result = await second.sync.resolveConflict(conflict, conflict.local);
+    assert.equal(result.status, "account-changed");
+    assert.equal(result.account.mindspace.name, "New account edit");
+    assert.equal(second.local.getSnapshot()[0].name, "Local edit");
+    assert.equal((await readState(second.local)).syncConflicts[0].local.name, "Local edit");
+});
+
+test("retains a newer local edit and the conflict if it changes during resolution", async () => {
+    const { account, second, conflict } = await createEditConflict();
+    account.afterWrite = async () => {
+        account.afterWrite = null;
+        await second.local.update("one", space("one", "Edited during request"));
+    };
+    const result = await second.sync.resolveConflict(conflict, conflict.account.mindspace);
+    assert.equal(result.status, "local-changed");
+    assert.equal(second.local.getSnapshot()[0].name, "Edited during request");
+    assert.equal((await readState(second.local)).syncConflicts[0].local.name, "Local edit");
+    assert.equal((await account.list())[0].mindspace.name, "Account edit");
+});
+
+test("keeps the conflict after a confirmed resolution cannot be saved locally", async () => {
+    const { account, second, conflict } = await createEditConflict();
+    account.afterWrite = () => second.storage.failWrites(true);
+    await assert.rejects(second.sync.resolveConflict(conflict, conflict.local), /Storage unavailable/);
+    second.storage.failWrites(false);
+    account.afterWrite = null;
+    assert.equal((await readState(second.local)).syncConflicts[0].local.name, "Local edit");
+    assert.equal((await second.sync.resolveConflict(conflict, conflict.local)).status, "account-changed");
+});
+
+test("revisits changed versions while retaining the original conflict until confirmation", async () => {
+    const { account, first, second, conflict } = await createEditConflict();
+    await second.local.update("one", space("one", "New local edit"));
+    await first.local.update("one", space("one", "New account edit"));
+    await first.sync.synchronize();
+    const versions = await second.sync.inspectConflict(conflict);
+    assert.equal(versions.status, "available");
+    assert.equal(versions.saved.local.name, "Local edit");
+    assert.equal(versions.saved.account.mindspace.name, "Account edit");
+    assert.equal(versions.local.name, "New local edit");
+    assert.equal(versions.account.mindspace.name, "New account edit");
+    assert.equal((await readState(second.local)).syncConflicts[0].local.name, "Local edit");
+
+    const merged = space("one", "Reviewed and merged");
+    assert.equal((await second.sync.resolveConflict(conflict, merged, versions)).status, "resolved");
+    assert.equal((await account.list())[0].mindspace.name, "Reviewed and merged");
+    assert.equal(second.local.getSnapshot()[0].name, "Reviewed and merged");
+    assert.equal((await readState(second.local)).syncConflicts, undefined);
+});
+
+test("reviewed versions are checked again before saving a resolution", async () => {
+    const { account, first, second, conflict } = await createEditConflict();
+    const versions = await second.sync.inspectConflict(conflict);
+    await first.local.update("one", space("one", "Changed again"));
+    await first.sync.synchronize();
+    const result = await second.sync.resolveConflict(conflict, space("one", "Merged"), versions);
+    assert.equal(result.status, "account-changed");
+    assert.equal(result.account.mindspace.name, "Changed again");
+    assert.equal((await readState(second.local)).syncConflicts[0].local.name, "Local edit");
+    assert.equal((await account.list())[0].mindspace.name, "Changed again");
+});
+
+test("defers remote updates to an open editor without blocking local uploads", async () => {
+    const account = createAccount();
+    const first = await createDevice(account);
+    const second = await createDevice(account);
+    await first.local.create(space("one"));
+    await first.sync.synchronize();
+    await second.sync.synchronize();
+    const sync = createMindspaceSync({
+        localRepository: second.local,
+        accountRepository: account,
+        shouldDeferPull: (id) => id === "one"
+    });
+    await first.local.update("one", space("one", "Remote"));
+    await first.sync.synchronize();
+    assert.deepEqual(await sync.synchronize(), { conflicts: [], retryIds: [], deferredIds: ["one"] });
+    assert.equal(second.local.getSnapshot()[0].name, "Original");
+    await second.local.update("one", space("one", "Unsaved editor text"));
+    const result = await sync.synchronize();
+    assert.equal(result.conflicts[0].local.name, "Unsaved editor text");
+    assert.equal(result.conflicts[0].account.mindspace.name, "Remote");
+});
+
+test("stops local sync writes when the account session changes during a cloud request", async () => {
+    const account = createAccount();
+    const device = await createDevice(account);
+    let active = true;
+    const sync = createMindspaceSync({
+        localRepository: device.local,
+        accountRepository: account,
+        assertActive: () => { if (!active) throw new Error("Session changed."); }
+    });
+    await device.local.create(space("one"));
+    account.afterWrite = () => { active = false; };
+    await assert.rejects(sync.synchronize(), /Session changed/);
+    assert.deepEqual((await readState(device.local)).syncPending, ["one"]);
+    assert.equal(device.local.getSnapshot()[0].name, "Original");
 });

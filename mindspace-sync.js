@@ -100,16 +100,24 @@ function decide(state, id, account) {
     };
 }
 
-export function createMindspaceSync({ localRepository, accountRepository }) {
+export function createMindspaceSync({
+    localRepository,
+    accountRepository,
+    assertActive = () => {},
+    shouldDeferPull = () => false
+}) {
     if (!localRepository || typeof localRepository.withExclusiveAccess !== "function" ||
         typeof localRepository.withExclusiveSync !== "function" ||
         !accountRepository || typeof accountRepository.list !== "function" ||
-        typeof accountRepository.compareAndSet !== "function") {
+        typeof accountRepository.compareAndSet !== "function" ||
+        typeof assertActive !== "function" || typeof shouldDeferPull !== "function") {
         throw new TypeError("Local and versioned account repositories are required.");
     }
 
     async function synchronize() {
+        assertActive();
         const records = await accountRepository.list();
+        assertActive();
         if (!Array.isArray(records)) throw new TypeError("Account sync records must be an array.");
         const accounts = new Map();
         for (const raw of records) {
@@ -119,6 +127,7 @@ export function createMindspaceSync({ localRepository, accountRepository }) {
         }
 
         const ids = await localRepository.withExclusiveAccess(({ readSyncState }) => {
+            assertActive();
             const state = readSyncState();
             return [...new Set([
                 ...state.mindspaces.map((item) => item.id),
@@ -131,14 +140,19 @@ export function createMindspaceSync({ localRepository, accountRepository }) {
 
         const conflicts = [];
         const retryIds = [];
+        const deferredIds = [];
         for (const id of ids) {
             let finished = false;
             for (let attempt = 0; attempt < 3 && !finished; attempt += 1) {
                 const account = accounts.get(id) || null;
                 const plan = await localRepository.withExclusiveAccess(
                     ({ readSyncState, replaceSyncStateIfUnchanged }) => {
+                        assertActive();
                         const state = readSyncState();
                         const decision = decide(state, id, account);
+                        if (decision.action === "pull" && shouldDeferPull(id)) {
+                            return { action: "deferred" };
+                        }
                         if (decision.action === "pull" || decision.action === "adopt") {
                             const next = decision.action === "pull"
                                 ? setLocal(state, id, account.mindspace)
@@ -170,9 +184,13 @@ export function createMindspaceSync({ localRepository, accountRepository }) {
                 if (plan.action === "conflict") {
                     conflicts.push(plan);
                     finished = true;
+                } else if (plan.action === "deferred") {
+                    deferredIds.push(id);
+                    finished = true;
                 } else if (plan.action !== "push") {
                     finished = true;
                 } else {
+                    assertActive();
                     const result = await accountRepository.compareAndSet(
                         id, plan.base ? plan.base.revision : null, plan.local
                     );
@@ -192,6 +210,7 @@ export function createMindspaceSync({ localRepository, accountRepository }) {
                     }
                     const recorded = await localRepository.withExclusiveAccess(
                         ({ readSyncState, replaceSyncStateIfUnchanged }) => {
+                            assertActive();
                             const state = readSyncState();
                             const currentBase = (state.syncBase || []).find((entry) => entry.id === id) || null;
                             if (!sameBase(currentBase, plan.base)) return false;
@@ -208,8 +227,116 @@ export function createMindspaceSync({ localRepository, accountRepository }) {
             }
             if (!finished) retryIds.push(id);
         }
-        return { conflicts, retryIds };
+        return deferredIds.length ? { conflicts, retryIds, deferredIds } : { conflicts, retryIds };
     }
 
-    return { synchronize: () => localRepository.withExclusiveSync(synchronize) };
+    function savedConflictMatches(saved, conflict) {
+        return saved && JSON.stringify(saved) === JSON.stringify({
+            id: conflict.id, type: conflict.type, base: conflict.base,
+            local: conflict.local, account: conflict.account
+        });
+    }
+
+    async function inspectConflict(conflict) {
+        if (!conflict || typeof conflict.id !== "string" ||
+            typeof accountRepository.get !== "function") {
+            throw new TypeError("A saved conflict and an account read operation are required.");
+        }
+        assertActive();
+        const account = await accountRepository.get(conflict.id);
+        assertActive();
+        const currentAccount = account === null ? null : copyRecord(account);
+        if (currentAccount && currentAccount.id !== conflict.id) {
+            throw new Error("Mismatched account MindSpace ID.");
+        }
+        return localRepository.withExclusiveAccess(({ readSyncState }) => {
+            assertActive();
+            const state = readSyncState();
+            const saved = (state.syncConflicts || []).find((item) => item.id === conflict.id);
+            if (!savedConflictMatches(saved, conflict)) return { status: "conflict-changed" };
+            const current = state.mindspaces.find((item) => item.id === conflict.id) || null;
+            if (current && current.private === true) return { status: "local-private" };
+            return {
+                status: "available",
+                saved,
+                local: copyLocalMindspace(current),
+                account: currentAccount
+            };
+        });
+    }
+
+    async function resolveConflict(conflict, resolution, versions = null) {
+        assertActive();
+        if (!conflict || !["edit", "deletion"].includes(conflict.type) ||
+            typeof conflict.id !== "string" || !conflict.id ||
+            !conflict.account || conflict.account.id !== conflict.id) {
+            throw new TypeError("A saved MindSpace conflict is required.");
+        }
+        if (versions !== null && (!versions || versions.status !== "available" ||
+            !savedConflictMatches(versions.saved, conflict) || !versions.account)) {
+            throw new TypeError("The reviewed versions must include the saved conflict and account record.");
+        }
+        const account = copyRecord(versions === null ? conflict.account : versions.account);
+        if (account.id !== conflict.id) throw new TypeError("The account version must keep the MindSpace ID.");
+        const expectedLocal = versions === null ? conflict.local : copyLocalMindspace(versions.local);
+        if (expectedLocal && expectedLocal.id !== conflict.id) {
+            throw new TypeError("The local version must keep the MindSpace ID.");
+        }
+        const next = resolution === null ? null : copyPublicMindspace(resolution);
+        if (next && next.id !== conflict.id) throw new TypeError("The resolution must keep the MindSpace ID.");
+
+        const checkLocal = async () => localRepository.withExclusiveAccess(({ readSyncState }) => {
+            assertActive();
+            const state = readSyncState();
+            const saved = (state.syncConflicts || []).find((item) => item.id === conflict.id);
+            if (!savedConflictMatches(saved, conflict)) {
+                return { status: "conflict-changed" };
+            }
+            const current = state.mindspaces.find((item) => item.id === conflict.id) || null;
+            if (current && current.private === true) return { status: "local-changed" };
+            if (!sameMindspace(copyLocalMindspace(current), expectedLocal)) return { status: "local-changed" };
+            return { status: "unchanged" };
+        });
+
+        const initial = await checkLocal();
+        if (initial.status !== "unchanged") return initial;
+
+        assertActive();
+        const result = await accountRepository.compareAndSet(conflict.id, account.revision, next);
+        assertActive();
+        if (!result || !["saved", "account-changed"].includes(result.status)) {
+            throw new Error("The account repository returned an invalid sync result.");
+        }
+        const returned = result.account === null ? null : copyRecord(result.account);
+        if (returned && returned.id !== conflict.id) throw new Error("Mismatched sync result ID.");
+        if (result.status === "account-changed") return { status: "account-changed", account: returned };
+        if (!returned || returned.revision === account.revision || !sameMindspace(returned.mindspace, next)) {
+            throw new Error("The account repository did not confirm the requested resolution.");
+        }
+
+        return localRepository.withExclusiveAccess(({ readSyncState, replaceSyncStateIfUnchanged }) => {
+            assertActive();
+            const state = readSyncState();
+            const saved = (state.syncConflicts || []).find((item) => item.id === conflict.id);
+            const current = state.mindspaces.find((item) => item.id === conflict.id) || null;
+            if (!savedConflictMatches(saved, conflict)) return { status: "conflict-changed" };
+            if ((current && current.private === true) ||
+                !sameMindspace(copyLocalMindspace(current), expectedLocal)) {
+                return { status: "local-changed" };
+            }
+            const updated = clearPending(setBase(setLocal(state, conflict.id, next), returned), conflict.id);
+            const conflicts = (updated.syncConflicts || []).filter((item) => item.id !== conflict.id);
+            if (conflicts.length) updated.syncConflicts = conflicts;
+            else delete updated.syncConflicts;
+            replaceSyncStateIfUnchanged(state, updated);
+            return { status: "resolved", account: returned };
+        });
+    }
+
+    return {
+        synchronize: () => localRepository.withExclusiveSync(synchronize),
+        inspectConflict: (conflict) => localRepository.withExclusiveSync(() => inspectConflict(conflict)),
+        resolveConflict: (conflict, resolution, versions = null) =>
+            localRepository.withExclusiveSync(() => resolveConflict(conflict, resolution, versions))
+    };
 }
