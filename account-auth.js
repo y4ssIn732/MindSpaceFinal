@@ -47,7 +47,7 @@ function getEmailInput() {
     return input;
 }
 
-export function createAccountAuth({ dialog, openDialog, copyLocalMindspaces }) {
+export function createAccountAuth({ dialog, openDialog, onSessionChange, onSessionError, beforeSignOut }) {
     const emailInput = getEmailInput();
     const actionPanel = document.getElementById("account-auth-actions");
     const sessionPanel = document.getElementById("account-auth-session");
@@ -58,14 +58,12 @@ export function createAccountAuth({ dialog, openDialog, copyLocalMindspaces }) {
     const emailCodeInput = document.getElementById("account-auth-code");
     const verifyEmailCodeButton = document.getElementById("account-auth-verify-email-code");
     const registerButton = document.getElementById("account-auth-register");
-    const importButton = document.getElementById("account-auth-import");
     const signInButton = document.getElementById("account-auth-sign-in");
     const signOutButton = document.getElementById("account-auth-sign-out");
     const actionButtons = [
         emailCodeButton,
         verifyEmailCodeButton,
         registerButton,
-        importButton,
         signInButton,
         signOutButton
     ];
@@ -97,7 +95,7 @@ export function createAccountAuth({ dialog, openDialog, copyLocalMindspaces }) {
         emailLabel.textContent = user.email || "Signed in with passkey.";
         registerButton.hidden = !user.emailVerified;
         if (userChanged) {
-            status.textContent = "Email verified. You can copy local MindSpaces to your account. Automatic sync is not connected.";
+            status.textContent = "Email verified. Add a passkey for future sign-ins. Automatic sync is not connected.";
         }
     }
 
@@ -272,22 +270,22 @@ export function createAccountAuth({ dialog, openDialog, copyLocalMindspaces }) {
         status.textContent = "";
     });
     registerButton.addEventListener("click", () => runAction(() => runPasskeyFlow("register")));
-    importButton.addEventListener("click", () => runAction(async () => {
-        const user = firebaseAuth.currentUser;
-        if (!user || !user.emailVerified || !user.email) {
-            throw new Error("Sign in with a verified email before copying MindSpaces.");
-        }
-        await copyLocalMindspaces(user, () => firebaseAuth.currentUser === user);
-    }));
     signInButton.addEventListener("click", () => runAction(() => runPasskeyFlow("login")));
-    signOutButton.addEventListener("click", () => runAction(() => signOut(firebaseAuth)));
+    signOutButton.addEventListener("click", () => runAction(async () => {
+        await beforeSignOut();
+        await signOut(firebaseAuth);
+    }));
 
     onAuthStateChanged(
         firebaseAuth,
-        renderUser,
+        (user) => {
+            renderUser(user);
+            onSessionChange(user && user.emailVerified ? user.uid : null);
+        },
         (error) => {
             console.error("Could not read the Firebase Auth session.", error);
             status.textContent = "Account status could not be loaded.";
+            onSessionError(error);
         }
     );
 

@@ -5,56 +5,13 @@ import {
     createPrivateVaultRepository,
     createRecoveryKey,
     createVaultKey,
-    decryptLegacyMindspaceContent,
     decryptVaultContent,
-    deriveLegacyMindspaceKey,
     encryptVaultContent,
     unwrapVaultKeyWithPasskey,
     unwrapVaultKeyWithRecoveryKey,
     wrapVaultKeyWithPasskey,
     wrapVaultKeyWithRecoveryKey
 } from "./private-vault.js";
-
-function bytesToBase64(bytes) {
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-}
-
-test("legacy PIN content can migrate to vault encryption without retaining the PIN", async () => {
-    const pin = "4821";
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const legacyKey = await deriveLegacyMindspaceKey(pin, salt);
-    const legacyCiphertext = await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv },
-        legacyKey,
-        new TextEncoder().encode("<p>legacy private text</p>")
-    );
-    const legacyContent = {
-        version: 2,
-        salt: bytesToBase64(salt),
-        iv: bytesToBase64(iv),
-        ciphertext: bytesToBase64(new Uint8Array(legacyCiphertext)),
-        preview: "<p>encrypted preview</p>"
-    };
-
-    assert.equal(await decryptLegacyMindspaceContent(legacyContent, "0000"), null);
-    const migratedPlaintext = await decryptLegacyMindspaceContent(legacyContent, pin);
-    const vaultKey = await createVaultKey();
-    const migratedContent = await encryptVaultContent(
-        migratedPlaintext.content,
-        vaultKey,
-        "space-legacy"
-    );
-
-    assert.equal(
-        await decryptVaultContent(migratedContent, vaultKey, "space-legacy"),
-        "<p>legacy private text</p>"
-    );
-    assert.equal(migratedContent.version, 3);
-    assert.equal(Object.prototype.hasOwnProperty.call(migratedContent, "salt"), false);
-});
 
 test("passkey and recovery wrappers protect the same in-memory vault key", async () => {
     const key = await createVaultKey();

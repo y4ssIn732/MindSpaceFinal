@@ -50,6 +50,30 @@ service cloud.firestore {
         && isPublicMindspace(resource.data);
     }
 
+    function isVersionedMindspace(data) {
+      return data.keys().hasAll(['private', 'revision', 'mindspace'])
+        && data.keys().hasOnly(['private', 'revision', 'mindspace'])
+        && data.private == false
+        && data.revision is string
+        && data.revision.matches('^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
+        && (data.mindspace == null || isPublicMindspace(data.mindspace));
+    }
+
+    match /users/{userId}/mindspaceSync/{mindspaceId} {
+      allow get: if isOwner(userId)
+        && (!exists(
+          /databases/$(database)/documents/users/$(userId)/mindspaceSync/$(mindspaceId)
+        ) || isVersionedMindspace(resource.data));
+      allow list: if isOwner(userId) && resource.data.private == false;
+      allow create: if isOwner(userId) && isVersionedMindspace(request.resource.data)
+        && request.resource.data.mindspace != null;
+      allow update: if isOwner(userId)
+        && isVersionedMindspace(resource.data)
+        && isVersionedMindspace(request.resource.data)
+        && request.resource.data.revision != resource.data.revision;
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

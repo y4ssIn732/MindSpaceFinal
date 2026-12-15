@@ -14,7 +14,13 @@
     <link href="https://fonts.googleapis.com/css2?family=Courier+Prime:wght@400;700&family=Racing+Sans+One&display=swap" rel="stylesheet">
 </head>
 <body>
-    <div class="page-layout">
+    <section id="account-gate" aria-labelledby="account-gate-title">
+        <h1 id="account-gate-title">MindSpace</h1>
+        <p id="account-gate-status" role="status" aria-live="polite">Checking your account…</p>
+        <button id="account-gate-sign-in" type="button" hidden>Sign in</button>
+        <button id="account-gate-retry" type="button" hidden>Try again</button>
+    </section>
+    <div class="page-layout" hidden>
         <nav id="main-nav" class="popup-panel" aria-label="Hauptnavigation">
             <div class="sidebar-brand">
                 <a id="logo" href="index.html" aria-label="Zur Startseite">
@@ -194,18 +200,6 @@
             </div>
         </form>
     </dialog>
-    <dialog id="import-confirmation" class="popup-panel popup-dialog" aria-labelledby="import-confirmation-message" aria-describedby="import-confirmation-details">
-        <form method="dialog">
-            <p id="import-confirmation-preview" hidden>Preview only. No MindSpaces will be copied.</p>
-            <p id="import-confirmation-message">Copy the non-private MindSpaces in this browser to your account?</p>
-            <p id="import-confirmation-account" hidden></p>
-            <p id="import-confirmation-details">They will be stored unencrypted in your account. Private MindSpaces stay in this browser. Close other MindSpace tabs before continuing.</p>
-            <div class="delete-confirmation-actions">
-                <button type="submit" value="yes">Copy</button>
-                <button type="submit" value="no" autofocus>Not now</button>
-            </div>
-        </form>
-    </dialog>
     <dialog id="conflict-dialog" class="popup-panel popup-dialog" aria-labelledby="conflict-title" aria-describedby="conflict-instructions">
         <form id="conflict-form" method="dialog">
             <p id="conflict-preview" hidden>Preview only. No MindSpaces will be changed.</p>
@@ -265,11 +259,10 @@
             <p id="account-auth-email-label"></p>
             <div class="account-auth-actions">
                 <button id="account-auth-register" type="button">Add a passkey</button>
-                <button id="account-auth-import" type="button">Copy local MindSpaces</button>
                 <button id="account-auth-sign-out" type="button">Sign out</button>
             </div>
         </section>
-        <p class="account-prototype-disclaimer">A one-time email code verifies your address and signs you in. Copying is a one-time action; automatic synchronization is not connected.</p>
+        <p class="account-prototype-disclaimer">A one-time email code verifies your address and signs you in. Automatic synchronization is not connected.</p>
         <form method="dialog" class="delete-confirmation-actions">
             <button type="submit" value="close">Close</button>
         </form>
@@ -289,25 +282,6 @@
         <p id="favorite-icon-error" role="alert" hidden></p>
         <form method="dialog" class="delete-confirmation-actions">
             <button type="submit" value="cancel">Cancel</button>
-        </form>
-    </dialog>
-    <dialog id="private-password-dialog" class="popup-panel popup-dialog" aria-labelledby="private-password-message">
-        <form id="private-password-form" method="dialog">
-            <p id="private-password-message">Enter the old PIN once to migrate this private MindSpace.</p>
-            <p id="private-password-error" class="private-password-error" role="alert" hidden>Incorrect password. Please try again.</p>
-            <div class="private-password-inputs" role="group" aria-label="Four-digit legacy PIN">
-                <input class="private-password-input" type="password" inputmode="numeric" maxlength="4" aria-label="Four-digit legacy PIN" autofocus enterkeyhint="done">
-                <div class="private-password-slots" aria-hidden="true">
-                    <span class="private-password-slot"></span>
-                    <span class="private-password-slot"></span>
-                    <span class="private-password-slot"></span>
-                    <span class="private-password-slot"></span>
-                </div>
-            </div>
-            <div class="delete-confirmation-actions">
-                <button type="submit" value="confirm">Migrate</button>
-                <button type="submit" value="cancel">Cancel</button>
-            </div>
         </form>
     </dialog>
     <dialog id="private-vault-dialog" class="popup-panel popup-dialog" aria-labelledby="private-vault-title">

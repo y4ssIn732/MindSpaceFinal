@@ -10,7 +10,9 @@ import {
 import {
     collection,
     deleteDoc,
+    disableNetwork,
     doc,
+    enableNetwork,
     getDoc,
     getDocs,
     query,
@@ -18,7 +20,12 @@ import {
     updateDoc,
     where
 } from "firebase/firestore";
-import { createFirebaseMindspaceRepository } from "./mindspace-firestore-repository.js";
+import {
+    createFirebaseMindspaceRepository,
+    createFirebaseVersionedMindspaceRepository
+} from "./mindspace-firestore-repository.js";
+import { createLocalMindspaceRepository } from "./mindspace-repository.js";
+import { createMindspaceSync } from "./mindspace-sync.js";
 
 const projectId = "demo-mindspace";
 const rules = await readFile(new URL("./firestore.rules", import.meta.url), "utf8");
@@ -194,68 +201,7 @@ test("denies account preferences until their rules are explicitly added", async 
     }));
 });
 
-test("imports new public MindSpaces without overwriting conflicting or unrelated account data", async () => {
-    const database = authenticatedDatabase("alice");
-    const repository = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
-    const same = { id: "same", ...publicMindspace("Same") };
-    const accountConflict = { id: "conflict", ...publicMindspace("Account version"), content: "Account text" };
-    const localConflict = { ...accountConflict, content: "Local text" };
-    const accountOnly = { id: "account-only", ...publicMindspace("Account only") };
-    const localOnly = { id: "local-only", ...publicMindspace("Local only") };
-
-    await repository.initialize();
-    await repository.create(same);
-    await repository.create(accountConflict);
-    await repository.create(accountOnly);
-
-    const result = await repository.importPublicMindspaces([same, localConflict, localOnly]);
-    assert.deepEqual(result, {
-        imported: [localOnly],
-        unchanged: [same],
-        conflicts: [{ local: localConflict, account: accountConflict }]
-    });
-    assert.deepEqual(await repository.get("conflict"), accountConflict);
-    assert.deepEqual(await repository.get("account-only"), accountOnly);
-    assert.deepEqual(await repository.get("local-only"), localOnly);
-
-    const retry = await repository.importPublicMindspaces([localOnly]);
-    assert.deepEqual(retry, { imported: [], unchanged: [localOnly], conflicts: [] });
-});
-
-test("rejects an import containing a private MindSpace without writing public entries", async () => {
-    const database = authenticatedDatabase("alice");
-    const repository = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
-    await repository.initialize();
-
-    await assert.rejects(repository.importPublicMindspaces([
-        { id: "public", ...publicMindspace() },
-        { id: "private", ...publicMindspace(), private: true }
-    ]), TypeError);
-    assert.equal(await repository.get("public"), null);
-});
-
-test("concurrent imports of different versions keep one version and report the other as a conflict", async () => {
-    const database = authenticatedDatabase("alice");
-    const first = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
-    const second = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
-    await Promise.all([first.initialize(), second.initialize()]);
-    const firstVersion = { id: "shared-id", ...publicMindspace("First version") };
-    const secondVersion = { id: "shared-id", ...publicMindspace("Second version") };
-
-    const results = await Promise.all([
-        first.importPublicMindspaces([firstVersion]),
-        second.importPublicMindspaces([secondVersion])
-    ]);
-    const successful = results.find((result) => result.imported.length === 1);
-    const conflicted = results.find((result) => result.conflicts.length === 1);
-    assert.ok(successful);
-    assert.ok(conflicted);
-    assert.deepEqual(conflicted.conflicts[0].account, successful.imported[0]);
-    assert.notEqual(conflicted.conflicts[0].local.name, successful.imported[0].name);
-    assert.deepEqual(await first.get("shared-id"), successful.imported[0]);
-});
-
-test("resolves an import conflict with the selected account, local, or manually merged version", async () => {
+test("resolves a conflict with the selected account, local, or manually merged version", async () => {
     const database = authenticatedDatabase("alice");
     const repository = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
     await repository.initialize();
@@ -265,8 +211,6 @@ test("resolves an import conflict with the selected account, local, or manually 
         const local = { ...account, name: "Local", content: "<p>Local text</p>" };
         const merged = { ...local, content: "<p>Account text</p><p>Local text</p>" };
         await repository.create(account);
-        const imported = await repository.importPublicMindspaces([local]);
-        assert.deepEqual(imported.conflicts, [{ local, account }]);
         assert.deepEqual(await repository.get(choice), account);
 
         const chosen = choice === "account" ? account : choice === "local" ? local : merged;
@@ -274,7 +218,7 @@ test("resolves an import conflict with the selected account, local, or manually 
         assert.deepEqual(result, { status: "resolved", mindspace: chosen });
         assert.deepEqual(await repository.get(choice), chosen);
         assert.deepEqual(repository.getSnapshot().find((item) => item.id === choice), chosen);
-        assert.deepEqual(imported.conflicts[0], { local, account });
+        assert.deepEqual(local, { ...account, name: "Local", content: "<p>Local text</p>" });
     }
 });
 
@@ -286,16 +230,15 @@ test("does not resolve a conflict if the account version changed or was deleted"
     const account = { id: "conflict", ...publicMindspace("Account"), content: "Account text" };
     const local = { ...account, content: "Local text" };
     await repository.create(account);
-    const { conflicts } = await repository.importPublicMindspaces([local]);
     const newer = { ...account, content: "Newer account text" };
     await otherDevice.update(account.id, newer);
 
     assert.deepEqual(
-        await repository.resolvePublicMindspaceConflict(conflicts[0].account, conflicts[0].local),
+        await repository.resolvePublicMindspaceConflict(account, local),
         { status: "account-changed", account: newer }
     );
     assert.deepEqual(await repository.get(account.id), newer);
-    assert.deepEqual(conflicts[0].local, local);
+    assert.equal(local.content, "Local text");
 
     await otherDevice.delete(account.id);
     assert.deepEqual(
@@ -303,7 +246,7 @@ test("does not resolve a conflict if the account version changed or was deleted"
         { status: "account-missing" }
     );
     assert.equal(await repository.get(account.id), null);
-    assert.deepEqual(conflicts[0].local, local);
+    assert.equal(local.content, "Local text");
 });
 
 test("concurrent conflicting resolutions cannot overwrite the first confirmed result", async () => {
@@ -345,4 +288,209 @@ test("rejects private or mismatched conflict resolutions before writing", async 
     );
     assert.deepEqual(await repository.get(account.id), account);
     assert.equal(await repository.get("other"), null);
+});
+
+test("conditionally creates, updates, and deletes a public MindSpace", async () => {
+    const database = authenticatedDatabase("alice");
+    const repository = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
+    await repository.initialize();
+    const original = { id: "sync", ...publicMindspace("Original") };
+    const updated = { ...original, content: "Updated" };
+
+    assert.deepEqual(await repository.compareAndSetPublicMindspace("sync", null, original),
+        { status: "saved", account: original });
+    assert.deepEqual(await repository.compareAndSetPublicMindspace("sync", original, updated),
+        { status: "saved", account: updated });
+    assert.deepEqual(await repository.compareAndSetPublicMindspace("sync", updated, null),
+        { status: "saved", account: null });
+    assert.equal(await repository.get("sync"), null);
+});
+
+test("conditional writes preserve edits made before a stale deletion", async () => {
+    const database = authenticatedDatabase("alice");
+    const first = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
+    const second = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
+    await Promise.all([first.initialize(), second.initialize()]);
+    const original = { id: "sync", ...publicMindspace("Original") };
+    const edit = { ...original, content: "Offline edit" };
+    const otherEdit = { ...original, content: "Other edit" };
+    await first.create(original);
+
+    const saved = await first.compareAndSetPublicMindspace("sync", original, edit);
+    const changed = await second.compareAndSetPublicMindspace("sync", original, null);
+    assert.equal(saved.status, "saved");
+    assert.deepEqual(changed, { status: "account-changed", account: edit });
+    assert.deepEqual(await first.get("sync"), edit);
+    assert.deepEqual(await second.compareAndSetPublicMindspace("sync", original, otherEdit),
+        { status: "account-changed", account: saved.account });
+});
+
+test("conditional creation detects existing records and rejects invalid versions", async () => {
+    const database = authenticatedDatabase("alice");
+    const repository = createFirebaseMindspaceRepository({ firestore: database, uid: "alice" });
+    await repository.initialize();
+    const original = { id: "sync", ...publicMindspace("Original") };
+    await repository.create(original);
+
+    assert.deepEqual(await repository.compareAndSetPublicMindspace("sync", null, original),
+        { status: "account-changed", account: original });
+    await assert.rejects(repository.compareAndSetPublicMindspace("sync", original,
+        { ...original, private: true }), TypeError);
+    await assert.rejects(repository.compareAndSetPublicMindspace("other", original, null), TypeError);
+    assert.deepEqual(await repository.get("sync"), original);
+});
+
+test("versioned writes detect changes reverted to the original content", async () => {
+    const database = authenticatedDatabase("alice");
+    const repository = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const original = { id: "versioned", ...publicMindspace("Original") };
+    const created = await repository.compareAndSet(original.id, null, original);
+    const changed = await repository.compareAndSet(original.id, created.account.revision,
+        { ...original, name: "Changed" });
+    const reverted = await repository.compareAndSet(original.id, changed.account.revision, original);
+
+    assert.equal(created.status, "saved");
+    assert.notEqual(created.account.revision, changed.account.revision);
+    assert.notEqual(changed.account.revision, reverted.account.revision);
+    assert.deepEqual(reverted.account.mindspace, original);
+    assert.deepEqual(await repository.compareAndSet(original.id, created.account.revision,
+        { ...original, content: "Offline edit" }), { status: "account-changed", account: reverted.account });
+    assert.deepEqual(await repository.list(), [reverted.account]);
+});
+
+test("versioned deletions preserve tombstones and detect recreation with the same content", async () => {
+    const database = authenticatedDatabase("alice");
+    const repository = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const original = { id: "versioned", ...publicMindspace("Original"), content: "Text" };
+    assert.equal(await repository.get(original.id), null);
+    const created = await repository.compareAndSet(original.id, null, original);
+    const deleted = await repository.compareAndSet(original.id, created.account.revision, null);
+    assert.deepEqual(deleted.account.mindspace, null);
+    assert.deepEqual(await repository.get(original.id), deleted.account);
+    assert.deepEqual(await repository.list(), [deleted.account]);
+    const stored = await getDoc(doc(database, "users/alice/mindspaceSync/versioned"));
+    assert.deepEqual(stored.data(), {
+        private: false, revision: deleted.account.revision, mindspace: null
+    });
+
+    assert.deepEqual(await repository.compareAndSet(original.id, created.account.revision, original),
+        { status: "account-changed", account: deleted.account });
+    const restored = await repository.compareAndSet(original.id, deleted.account.revision, original);
+    assert.notEqual(restored.account.revision, created.account.revision);
+    assert.deepEqual(await repository.compareAndSet(original.id, created.account.revision, null),
+        { status: "account-changed", account: restored.account });
+    assert.deepEqual(await repository.get(original.id), restored.account);
+});
+
+test("concurrent versioned changes accept only one expected revision", async () => {
+    const database = authenticatedDatabase("alice");
+    const first = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const second = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const original = { id: "race", ...publicMindspace("Original") };
+    const created = await first.compareAndSet(original.id, null, original);
+
+    const results = await Promise.all([
+        first.compareAndSet(original.id, created.account.revision, { ...original, content: "Edited" }),
+        second.compareAndSet(original.id, created.account.revision, null)
+    ]);
+    const saved = results.find((result) => result.status === "saved");
+    const changed = results.find((result) => result.status === "account-changed");
+    assert.ok(saved);
+    assert.deepEqual(changed.account, saved.account);
+    assert.deepEqual(await first.get(original.id), saved.account);
+});
+
+test("concurrent versioned creations cannot overwrite each other", async () => {
+    const database = authenticatedDatabase("alice");
+    const first = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const second = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const original = { id: "create-race", ...publicMindspace("Original") };
+    const results = await Promise.all([
+        first.compareAndSet(original.id, null, original),
+        second.compareAndSet(original.id, null, { ...original, name: "Other" })
+    ]);
+    const saved = results.find((result) => result.status === "saved");
+    const changed = results.find((result) => result.status === "account-changed");
+    assert.ok(saved);
+    assert.deepEqual(changed.account, saved.account);
+    assert.deepEqual(await first.get(original.id), saved.account);
+});
+
+test("versioned sync rules require verified ownership, valid revisions and tombstones", async () => {
+    const owner = authenticatedDatabase("alice");
+    const other = authenticatedDatabase("bob");
+    const unverified = authenticatedDatabase("alice", false);
+    const path = "users/alice/mindspaceSync/rules";
+    const ref = doc(owner, path);
+    const revision = "00000000-0000-4000-8000-000000000001";
+    const record = { private: false, revision, mindspace: publicMindspace() };
+
+    await assertFails(setDoc(doc(other, path), record));
+    await assertFails(getDoc(doc(unverified, path)));
+    await assertFails(setDoc(ref, { ...record, revision: "invalid" }));
+    await assertFails(setDoc(ref, { ...record, mindspace: null }));
+    await assertFails(setDoc(ref, { ...record, mindspace: { ...publicMindspace(), private: true } }));
+    await assertFails(setDoc(ref, { ...record, mindspace: { ...publicMindspace(), privateContent: "secret" } }));
+    await assertSucceeds(setDoc(ref, record));
+    await assertFails(getDoc(doc(other, path)));
+    await assertFails(updateDoc(ref, { mindspace: publicMindspace("Changed") }));
+    await assertFails(deleteDoc(ref));
+    await assertFails(getDocs(collection(owner, "users/alice/mindspaceSync")));
+    await assertSucceeds(getDocs(query(collection(owner, "users/alice/mindspaceSync"),
+        where("private", "==", false))));
+    await assertSucceeds(setDoc(ref, {
+        private: false, revision: "00000000-0000-4000-8000-000000000002", mindspace: null
+    }));
+    await assertFails(updateDoc(ref, { name: "Name must not remain in a tombstone" }));
+});
+
+test("versioned writes reject private, mismatched and malformed input", async () => {
+    const database = authenticatedDatabase("alice");
+    const repository = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const original = { id: "safe", ...publicMindspace() };
+    await assert.rejects(repository.compareAndSet("safe", "invalid", original), TypeError);
+    await assert.rejects(repository.compareAndSet("safe", null, { ...original, private: true }), TypeError);
+    await assert.rejects(repository.compareAndSet("other", null, original), TypeError);
+    assert.deepEqual(await repository.compareAndSet("safe", null, null), { status: "saved", account: null });
+    assert.equal(await repository.get("safe"), null);
+});
+
+test("reconciles isolated local devices through Firestore and preserves offline conflicts", async () => {
+    const firstDatabase = authenticatedDatabase("alice");
+    const secondDatabase = authenticatedDatabase("alice");
+    const locks = { request: async (_name, _options, callback) => callback() };
+    async function device(database) {
+        const values = new Map();
+        const storage = {
+            getItem: (key) => values.get(key) ?? null,
+            setItem: (key, value) => values.set(key, value)
+        };
+        const local = createLocalMindspaceRepository(storage, { locks });
+        await local.initialize();
+        const account = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+        return { local, sync: createMindspaceSync({ localRepository: local, accountRepository: account }) };
+    }
+
+    const first = await device(firstDatabase);
+    const second = await device(secondDatabase);
+    const original = { id: "two-devices", ...publicMindspace("Original") };
+    await first.local.create(original);
+    await first.sync.synchronize();
+    await second.sync.synchronize();
+    assert.deepEqual(second.local.getSnapshot(), [original]);
+
+    await disableNetwork(firstDatabase);
+    try {
+        await first.local.update(original.id, { ...original, name: "Offline edit" });
+        await assert.rejects(first.sync.synchronize());
+        await second.local.update(original.id, { ...original, name: "Other device" });
+        await second.sync.synchronize();
+    } finally {
+        await enableNetwork(firstDatabase);
+    }
+    const result = await first.sync.synchronize();
+    assert.equal(result.conflicts.length, 1);
+    assert.equal(result.conflicts[0].local.name, "Offline edit");
+    assert.equal(result.conflicts[0].account.mindspace.name, "Other device");
+    assert.equal(first.local.getSnapshot()[0].name, "Offline edit");
 });

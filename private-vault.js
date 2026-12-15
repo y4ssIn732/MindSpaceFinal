@@ -20,11 +20,6 @@ function base64UrlToBytes(value) {
     return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
-function base64ToBytes(value) {
-    const binary = atob(value);
-    return Uint8Array.from(binary, (character) => character.charCodeAt(0));
-}
-
 function isEncodedBytes(value, length) {
     try {
         return base64UrlToBytes(value).length === length;
@@ -96,39 +91,6 @@ export function createPrfSalt() {
 
 export function createRecoveryKey() {
     return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
-}
-
-export async function deriveLegacyMindspaceKey(pin, salt) {
-    const material = await crypto.subtle.importKey(
-        "raw",
-        encoder.encode(pin),
-        "PBKDF2",
-        false,
-        ["deriveKey"]
-    );
-    return crypto.subtle.deriveKey(
-        { name: "PBKDF2", salt, iterations: 310000, hash: "SHA-256" },
-        material,
-        { name: "AES-GCM", length: 256 },
-        false,
-        ["encrypt", "decrypt"]
-    );
-}
-
-export async function decryptLegacyMindspaceContent(encryptedContent, pin) {
-    const salt = base64ToBytes(encryptedContent.salt);
-    const key = await deriveLegacyMindspaceKey(pin, salt);
-    try {
-        const plaintext = await crypto.subtle.decrypt(
-            { name: "AES-GCM", iv: base64ToBytes(encryptedContent.iv) },
-            key,
-            base64ToBytes(encryptedContent.ciphertext)
-        );
-        return { key, content: new TextDecoder().decode(plaintext) };
-    } catch (error) {
-        if (error && error.name === "OperationError") return null;
-        throw error;
-    }
 }
 
 export async function createVaultKey() {

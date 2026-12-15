@@ -2,78 +2,21 @@ import {
     collection,
     doc,
     getDoc,
+    getDocFromServer,
     getDocs,
+    getDocsFromServer,
     query,
     runTransaction,
     where,
     writeBatch
 } from "firebase/firestore";
+import { copyPublicMindspace } from "./mindspace-public.js";
 
-const favoriteIconIds = new Set([
-    "star",
-    "heart",
-    "lightning",
-    "sun",
-    "moon-stars",
-    "flower1",
-    "bookmark",
-    "gem"
-]);
-const supportedFields = new Set([
-    "id",
-    "name",
-    "favorite",
-    "private",
-    "favoriteIcon",
-    "content"
-]);
 const firestoreBatchLimit = 500;
+const revisionPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function cloneMindspaces(mindspaces) {
     return JSON.parse(JSON.stringify(mindspaces));
-}
-
-function copyPublicMindspace(mindspace) {
-    if (!mindspace || typeof mindspace !== "object" || Array.isArray(mindspace)) {
-        throw new TypeError("A MindSpace must be an object.");
-    }
-
-    if (Object.keys(mindspace).some((field) => !supportedFields.has(field))) {
-        throw new TypeError("A MindSpace contains fields that cannot be synchronized.");
-    }
-
-    if (typeof mindspace.id !== "string" || mindspace.id.length === 0 || mindspace.id.includes("/")) {
-        throw new TypeError("A MindSpace must have a non-empty ID without slashes.");
-    }
-    if (typeof mindspace.name !== "string" || typeof mindspace.favorite !== "boolean") {
-        throw new TypeError("A MindSpace must have a string name and boolean favorite flag.");
-    }
-    if (mindspace.private !== false) {
-        throw new TypeError("Only public MindSpaces can be synchronized.");
-    }
-
-    const copiedMindspace = {
-        id: mindspace.id,
-        name: mindspace.name,
-        favorite: mindspace.favorite,
-        private: false
-    };
-
-    if (Object.prototype.hasOwnProperty.call(mindspace, "favoriteIcon")) {
-        if (!favoriteIconIds.has(mindspace.favoriteIcon)) {
-            throw new TypeError("A MindSpace has an unsupported favorite icon.");
-        }
-        copiedMindspace.favoriteIcon = mindspace.favoriteIcon;
-    }
-
-    if (Object.prototype.hasOwnProperty.call(mindspace, "content")) {
-        if (typeof mindspace.content !== "string") {
-            throw new TypeError("MindSpace content must be a string.");
-        }
-        copiedMindspace.content = mindspace.content;
-    }
-
-    return copiedMindspace;
 }
 
 function validateMindspaceCollection(mindspaces) {
@@ -110,6 +53,89 @@ function hasSameFields(left, right) {
     return leftFields.length === rightFields.length &&
         leftFields.every((field, index) =>
             field === rightFields[index] && left[field] === right[field]);
+}
+
+function validateId(id) {
+    if (typeof id !== "string" || id.length === 0 || id.includes("/")) {
+        throw new TypeError("A valid MindSpace ID is required.");
+    }
+}
+
+function fromVersionedDocument(snapshot) {
+    const data = snapshot.data();
+    if (!data || Object.keys(data).sort().join(",") !== "mindspace,private,revision" ||
+        data.private !== false || typeof data.revision !== "string" ||
+        !revisionPattern.test(data.revision)) {
+        throw new TypeError("The versioned MindSpace record is invalid.");
+    }
+    if (data.mindspace !== null &&
+        (typeof data.mindspace !== "object" || Array.isArray(data.mindspace) ||
+            Object.prototype.hasOwnProperty.call(data.mindspace, "id"))) {
+        throw new TypeError("The versioned MindSpace content is invalid.");
+    }
+    return {
+        id: snapshot.id,
+        revision: data.revision,
+        mindspace: data.mindspace === null
+            ? null
+            : copyPublicMindspace({ ...data.mindspace, id: snapshot.id })
+    };
+}
+
+export function createFirebaseVersionedMindspaceRepository({ firestore, uid }) {
+    if (!firestore) throw new TypeError("A Firestore instance is required.");
+    if (typeof uid !== "string" || uid.length === 0 || uid.includes("/")) {
+        throw new TypeError("A valid authenticated user ID is required.");
+    }
+    const records = collection(firestore, "users", uid, "mindspaceSync");
+
+    return {
+        async list() {
+            const snapshot = await getDocsFromServer(query(records, where("private", "==", false)));
+            return snapshot.docs.map(fromVersionedDocument);
+        },
+        async get(id) {
+            validateId(id);
+            const snapshot = await getDocFromServer(doc(records, id));
+            return snapshot.exists() ? fromVersionedDocument(snapshot) : null;
+        },
+        async compareAndSet(id, expectedRevision, nextMindspace) {
+            validateId(id);
+            if (expectedRevision !== null &&
+                (typeof expectedRevision !== "string" || !revisionPattern.test(expectedRevision))) {
+                throw new TypeError("The expected revision must be a UUID or null.");
+            }
+            const next = nextMindspace === null ? null : copyPublicMindspace(nextMindspace);
+            if (next && next.id !== id) {
+                throw new TypeError("The MindSpace must keep the requested ID.");
+            }
+            if (!globalThis.crypto || typeof globalThis.crypto.randomUUID !== "function") {
+                throw new Error("Secure random UUID generation is required for synchronization.");
+            }
+            const revision = globalThis.crypto.randomUUID();
+            const reference = doc(records, id);
+
+            return runTransaction(firestore, async (transaction) => {
+                const snapshot = await transaction.get(reference);
+                const current = snapshot.exists() ? fromVersionedDocument(snapshot) : null;
+                if ((current ? current.revision : null) !== expectedRevision) {
+                    return { status: "account-changed", account: current };
+                }
+                if (current === null && next === null) {
+                    return { status: "saved", account: null };
+                }
+                if (current && revision === current.revision) {
+                    throw new Error("Could not generate a new MindSpace revision.");
+                }
+                transaction.set(reference, {
+                    private: false,
+                    revision,
+                    mindspace: next === null ? null : toFirestoreData(next)
+                });
+                return { status: "saved", account: { id, revision, mindspace: next } };
+            });
+        }
+    };
 }
 
 export function createFirebaseMindspaceRepository({ firestore, uid }) {
@@ -169,55 +195,6 @@ export function createFirebaseMindspaceRepository({ firestore, uid }) {
         return cloneMindspaces(mindspaces);
     }
 
-    async function importPublicMindspaces(localMindspaces) {
-        ensureInitialized();
-        const candidates = validateMindspaceCollection(localMindspaces);
-        if (candidates.length > firestoreBatchLimit) {
-            throw new RangeError("A MindSpace import cannot exceed 500 records.");
-        }
-        if (candidates.length === 0) {
-            return { imported: [], unchanged: [], conflicts: [] };
-        }
-
-        const result = await runTransaction(firestore, async (transaction) => {
-            const snapshots = await Promise.all(candidates.map((candidate) =>
-                transaction.get(documentReference(candidate.id))
-            ));
-            const imported = [];
-            const unchanged = [];
-            const conflicts = [];
-
-            snapshots.forEach((snapshot, index) => {
-                const local = candidates[index];
-                if (!snapshot.exists()) {
-                    imported.push(local);
-                    return;
-                }
-
-                const account = fromFirestoreDocument(snapshot);
-                if (hasSameFields(local, account)) {
-                    unchanged.push(account);
-                } else {
-                    conflicts.push({ local, account });
-                }
-            });
-
-            imported.forEach((mindspace) =>
-                transaction.set(documentReference(mindspace.id), toFirestoreData(mindspace)));
-            return { imported, unchanged, conflicts };
-        });
-
-        const updatedById = new Map(mindspaces.map((mindspace) => [mindspace.id, mindspace]));
-        [...result.imported, ...result.unchanged].forEach((mindspace) => {
-            updatedById.set(mindspace.id, mindspace);
-        });
-        result.conflicts.forEach(({ account }) => {
-            updatedById.set(account.id, account);
-        });
-        mindspaces = [...updatedById.values()];
-        return JSON.parse(JSON.stringify(result));
-    }
-
     async function resolvePublicMindspaceConflict(expectedAccount, resolution) {
         ensureInitialized();
         const expected = copyPublicMindspace(expectedAccount);
@@ -248,6 +225,41 @@ export function createFirebaseMindspaceRepository({ firestore, uid }) {
             const updatedById = new Map(mindspaces.map((mindspace) => [mindspace.id, mindspace]));
             updatedById.set(resolved.id, resolved);
             mindspaces = [...updatedById.values()];
+        }
+        return JSON.parse(JSON.stringify(result));
+    }
+
+    async function compareAndSetPublicMindspace(id, expectedAccount, nextAccount) {
+        ensureInitialized();
+        if (typeof id !== "string" || id.length === 0 || id.includes("/")) {
+            throw new TypeError("A valid MindSpace ID is required.");
+        }
+        const expected = expectedAccount === null ? null : copyPublicMindspace(expectedAccount);
+        const next = nextAccount === null ? null : copyPublicMindspace(nextAccount);
+        if ((expected && expected.id !== id) || (next && next.id !== id)) {
+            throw new TypeError("The MindSpace versions must keep the requested ID.");
+        }
+
+        const reference = documentReference(id);
+        const result = await runTransaction(firestore, async (transaction) => {
+            const snapshot = await transaction.get(reference);
+            const current = snapshot.exists() ? fromFirestoreDocument(snapshot) : null;
+            if ((current === null) !== (expected === null) ||
+                (current !== null && !hasSameFields(current, expected))) {
+                return { status: "account-changed", account: current };
+            }
+
+            if (next === null) {
+                if (current !== null) transaction.delete(reference);
+            } else if (current === null || !hasSameFields(current, next)) {
+                transaction.set(reference, toFirestoreData(next));
+            }
+            return { status: "saved", account: next };
+        });
+
+        if (result.status === "saved") {
+            mindspaces = mindspaces.filter((item) => item.id !== id);
+            if (next !== null) mindspaces.push(next);
         }
         return JSON.parse(JSON.stringify(result));
     }
@@ -331,8 +343,8 @@ export function createFirebaseMindspaceRepository({ firestore, uid }) {
 
             mindspaces = mindspaces.filter((item) => item.id !== id);
         },
-        importPublicMindspaces,
         resolvePublicMindspaceConflict,
+        compareAndSetPublicMindspace,
         replaceAll
     };
 }

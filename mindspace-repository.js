@@ -1,3 +1,5 @@
+import { copyPublicMindspace } from "./mindspace-public.js";
+
 const mindspacesStorageKey = "mindspaces";
 
 function cloneMindspaces(mindspaces) {
@@ -16,10 +18,67 @@ function validateMindspaceCollection(mindspaces) {
     }
 }
 
+function validateSyncBase(syncBase) {
+    if (!Array.isArray(syncBase)) {
+        throw new TypeError("The sync base must be an array.");
+    }
+    const fields = new Set(["id", "name", "favorite", "private", "favoriteIcon", "content"]);
+    const ids = new Set();
+    for (const entry of syncBase) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+            Object.keys(entry).some((field) => !["id", "revision", "mindspace"].includes(field)) ||
+            typeof entry.id !== "string" || entry.id.length === 0 || entry.id.includes("/") ||
+            typeof entry.revision !== "string" || entry.revision.length === 0 ||
+            !Object.prototype.hasOwnProperty.call(entry, "mindspace") || ids.has(entry.id)) {
+            throw new TypeError("The sync base must contain unique versioned records.");
+        }
+        ids.add(entry.id);
+        const item = entry.mindspace;
+        if (item === null) continue;
+        if (!item || typeof item !== "object" || Array.isArray(item) ||
+            item.id !== entry.id || item.private !== false ||
+            typeof item.name !== "string" || typeof item.favorite !== "boolean" ||
+            (item.favoriteIcon !== undefined && typeof item.favoriteIcon !== "string") ||
+            (item.content !== undefined && typeof item.content !== "string") ||
+            Object.keys(item).some((field) => !fields.has(field))) {
+            throw new TypeError("The sync base can contain only valid public MindSpaces or deletions.");
+        }
+    }
+}
+
+function validateSyncConflicts(conflicts) {
+    if (!Array.isArray(conflicts)) throw new TypeError("The stored sync conflicts are invalid.");
+    const ids = new Set();
+    for (const conflict of conflicts) {
+        if (!conflict || typeof conflict !== "object" || Array.isArray(conflict) ||
+            Object.keys(conflict).sort().join(",") !== "account,base,id,local,type" ||
+            typeof conflict.id !== "string" || !conflict.id || conflict.id.includes("/") ||
+            !["edit", "deletion"].includes(conflict.type) || ids.has(conflict.id) ||
+            !conflict.account || conflict.account.id !== conflict.id ||
+            (conflict.base !== null && (!conflict.base || conflict.base.id !== conflict.id))) {
+            throw new TypeError("The stored sync conflicts are invalid.");
+        }
+        ids.add(conflict.id);
+        validateSyncBase(conflict.base === null ? [conflict.account] : [conflict.base]);
+        if (conflict.base !== null) validateSyncBase([conflict.account]);
+        if (conflict.local !== null) {
+            const local = copyPublicMindspace(conflict.local);
+            if (local.id !== conflict.id) throw new TypeError("The stored sync conflict ID is invalid.");
+        }
+    }
+}
+
 export class LocalMindspacesChangedError extends Error {
     constructor() {
         super("MindSpaces changed in another tab. Preserve any unsaved text and reload before trying again.");
         this.name = "LocalMindspacesChangedError";
+    }
+}
+
+export class SyncedMindspacePrivacyError extends Error {
+    constructor() {
+        super("A synced or pending MindSpace cannot be made private until private sync is available.");
+        this.name = "SyncedMindspacePrivacyError";
     }
 }
 
@@ -33,23 +92,92 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
         }
     }
 
-    function readStoredMindspaces() {
+    function readStoredState() {
         const storedMindspaces = storage.getItem(mindspacesStorageKey);
-        const loadedMindspaces = storedMindspaces === null ? [] : JSON.parse(storedMindspaces);
-        validateMindspaceCollection(loadedMindspaces);
-        return loadedMindspaces;
+        const stored = storedMindspaces === null ? [] : JSON.parse(storedMindspaces);
+        if (Array.isArray(stored)) {
+            validateMindspaceCollection(stored);
+            return { mindspaces: stored, syncBase: null };
+        }
+        if (!stored || typeof stored !== "object" || stored.version !== 1 ||
+            !Array.isArray(stored.syncBase)) {
+            throw new TypeError("The stored MindSpace sync state is invalid.");
+        }
+        validateMindspaceCollection(stored.mindspaces);
+        validateSyncBase(stored.syncBase);
+        if (stored.syncPending !== undefined &&
+            (!Array.isArray(stored.syncPending) ||
+                stored.syncPending.some((id) => typeof id !== "string" || !id || id.includes("/")) ||
+                new Set(stored.syncPending).size !== stored.syncPending.length)) {
+            throw new TypeError("The stored pending sync state is invalid.");
+        }
+        if (stored.syncConflicts !== undefined) validateSyncConflicts(stored.syncConflicts);
+        return {
+            mindspaces: stored.mindspaces,
+            syncBase: stored.syncBase,
+            ...(stored.syncPending?.length ? { syncPending: stored.syncPending } : {}),
+            ...(stored.syncConflicts?.length ? { syncConflicts: stored.syncConflicts } : {})
+        };
+    }
+
+    function writeStoredState(state) {
+        validateMindspaceCollection(state.mindspaces);
+        const current = readStoredState();
+        const protectedIds = new Set([
+            ...(current.syncBase || []).map((entry) => entry.id),
+            ...(current.syncPending || []),
+            ...(current.syncConflicts || []).map((entry) => entry.id)
+        ]);
+        if (state.mindspaces.some((item) => item.private === true && protectedIds.has(item.id) &&
+            !current.mindspaces.some((previous) => previous.id === item.id && previous.private === true))) {
+            throw new SyncedMindspacePrivacyError();
+        }
+        if (state.syncPending !== undefined &&
+            (!Array.isArray(state.syncPending) ||
+                state.syncPending.some((id) => typeof id !== "string" || !id || id.includes("/")) ||
+                new Set(state.syncPending).size !== state.syncPending.length)) {
+            throw new TypeError("The pending sync state is invalid.");
+        }
+        if (state.syncConflicts !== undefined) validateSyncConflicts(state.syncConflicts);
+        if (state.syncBase === null) {
+            if (state.syncPending?.length || state.syncConflicts?.length) {
+                throw new TypeError("Pending sync requires a sync base.");
+            }
+            storage.setItem(mindspacesStorageKey, JSON.stringify(state.mindspaces));
+        } else {
+            validateSyncBase(state.syncBase);
+            storage.setItem(mindspacesStorageKey, JSON.stringify({
+                version: 1,
+                mindspaces: state.mindspaces,
+                syncBase: state.syncBase,
+                ...(state.syncPending?.length ? { syncPending: state.syncPending } : {}),
+                ...(state.syncConflicts?.length ? { syncConflicts: state.syncConflicts } : {})
+            }));
+        }
+        mindspaces = cloneMindspaces(state.mindspaces);
     }
 
     function replaceIfUnchanged(expectedMindspaces, nextMindspaces) {
         validateMindspaceCollection(expectedMindspaces);
         validateMindspaceCollection(nextMindspaces);
-        if (JSON.stringify(readStoredMindspaces()) !== JSON.stringify(expectedMindspaces)) {
+        const state = readStoredState();
+        if (JSON.stringify(state.mindspaces) !== JSON.stringify(expectedMindspaces)) {
             throw new LocalMindspacesChangedError();
         }
-        const nextSnapshot = cloneMindspaces(nextMindspaces);
-        storage.setItem(mindspacesStorageKey, JSON.stringify(nextSnapshot));
-        mindspaces = nextSnapshot;
+        writeStoredState({ ...state, mindspaces: nextMindspaces });
         return cloneMindspaces(mindspaces);
+    }
+
+    function replaceSyncStateIfUnchanged(expectedState, nextState) {
+        const current = readStoredState();
+        if (JSON.stringify(current) !== JSON.stringify(expectedState)) {
+            throw new LocalMindspacesChangedError();
+        }
+        if (!nextState || !Array.isArray(nextState.syncBase)) {
+            throw new TypeError("A sync state must include a public MindSpace base.");
+        }
+        writeStoredState(nextState);
+        return cloneMindspaces(nextState);
     }
 
     function withWriteLock(callback) {
@@ -63,8 +191,7 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
         const expected = expectedMindspaces === null ? null : cloneMindspaces(expectedMindspaces);
         return withWriteLock(() => {
             if (expected !== null) return replaceIfUnchanged(expected, nextSnapshot);
-            storage.setItem(mindspacesStorageKey, JSON.stringify(nextSnapshot));
-            mindspaces = nextSnapshot;
+            writeStoredState({ ...readStoredState(), mindspaces: nextSnapshot });
             return cloneMindspaces(mindspaces);
         });
     }
@@ -72,7 +199,7 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
     return {
         async initialize() {
             if (!initialized) {
-                mindspaces = cloneMindspaces(readStoredMindspaces());
+                mindspaces = cloneMindspaces(readStoredState().mindspaces);
                 initialized = true;
             }
             return cloneMindspaces(mindspaces);
@@ -126,12 +253,21 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
         async withExclusiveAccess(callback) {
             ensureInitialized();
             if (!locks) {
-                throw new Error("Copying MindSpaces requires a browser with Web Locks support.");
+                throw new Error("Exclusive MindSpace access requires a browser with Web Locks support.");
             }
             return withWriteLock(() => callback({
-                read: () => cloneMindspaces(readStoredMindspaces()),
-                replaceIfUnchanged
+                read: () => cloneMindspaces(readStoredState().mindspaces),
+                replaceIfUnchanged,
+                readSyncState: () => cloneMindspaces(readStoredState()),
+                replaceSyncStateIfUnchanged
             }));
+        },
+        async withExclusiveSync(callback) {
+            ensureInitialized();
+            if (!locks) {
+                throw new Error("MindSpace synchronization requires a browser with Web Locks support.");
+            }
+            return locks.request("mindspace-sync", { mode: "exclusive" }, callback);
         },
         replaceAll
     };

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLocalMindspaceRepository } from "./mindspace-repository.js";
+import { createLocalMindspaceRepository, LocalMindspacesChangedError } from "./mindspace-repository.js";
 
 function createMemoryStorage(initialValue = null) {
     const values = new Map();
@@ -98,4 +98,124 @@ test("replaces the full collection and rejects duplicate IDs", async () => {
         /IDs must be unique/
     );
     assert.deepEqual(await repository.list(), mindspaces);
+});
+
+test("rejects a stale snapshot rather than overwriting another tab's changes", async () => {
+    const storage = createMemoryStorage();
+    const first = createLocalMindspaceRepository(storage);
+    const second = createLocalMindspaceRepository(storage);
+    await Promise.all([first.initialize(), second.initialize()]);
+    await first.create(createMindspace("one"));
+    await assert.rejects(second.create(createMindspace("two")), LocalMindspacesChangedError);
+    assert.deepEqual(JSON.parse(storage.getItem("mindspaces")), [createMindspace("one")]);
+});
+
+test("exclusive access fails without Web Locks", async () => {
+    const repository = createLocalMindspaceRepository(createMemoryStorage());
+    await repository.initialize();
+    await assert.rejects(repository.withExclusiveAccess(() => {}), /Web Locks/);
+    await assert.rejects(repository.withExclusiveSync(() => {}), /Web Locks/);
+});
+
+test("persists local MindSpaces and their public sync base together across restart", async () => {
+    const storage = createMemoryStorage();
+    const locks = { request: async (_name, _options, callback) => callback() };
+    const repository = createLocalMindspaceRepository(storage, { locks });
+    const local = createMindspace("one", "Local edit");
+    const base = {
+        id: "one",
+        revision: "revision-1",
+        mindspace: createMindspace("one", "Account version")
+    };
+    await repository.initialize();
+    await repository.create(local);
+
+    await repository.withExclusiveAccess(({ readSyncState, replaceSyncStateIfUnchanged }) => {
+        const before = readSyncState();
+        assert.deepEqual(before, { mindspaces: [local], syncBase: null });
+        replaceSyncStateIfUnchanged(before, { mindspaces: [local], syncBase: [base] });
+    });
+
+    const restarted = createLocalMindspaceRepository(storage, { locks });
+    assert.deepEqual(await restarted.initialize(), [local]);
+    await restarted.update("one", createMindspace("one", "Another edit"));
+    const state = await restarted.withExclusiveAccess(({ readSyncState }) => readSyncState());
+    assert.deepEqual(state, {
+        mindspaces: [createMindspace("one", "Another edit")],
+        syncBase: [base]
+    });
+});
+
+test("sync-state updates reject stale local data and failed storage writes", async () => {
+    const storage = createMemoryStorage();
+    const locks = { request: async (_name, _options, callback) => callback() };
+    const first = createLocalMindspaceRepository(storage, { locks });
+    const second = createLocalMindspaceRepository(storage, { locks });
+    await Promise.all([first.initialize(), second.initialize()]);
+    const stale = await first.withExclusiveAccess(({ readSyncState }) => readSyncState());
+    await second.create(createMindspace("one"));
+
+    await assert.rejects(first.withExclusiveAccess(({ replaceSyncStateIfUnchanged }) =>
+        replaceSyncStateIfUnchanged(stale, { mindspaces: [], syncBase: [] })),
+    LocalMindspacesChangedError);
+    const before = await second.withExclusiveAccess(({ readSyncState }) => readSyncState());
+    storage.setFailWrites(true);
+    await assert.rejects(second.withExclusiveAccess(({ replaceSyncStateIfUnchanged }) =>
+        replaceSyncStateIfUnchanged(before, { mindspaces: [], syncBase: [] })), /Storage is unavailable/);
+    assert.deepEqual(second.getSnapshot(), [createMindspace("one")]);
+    assert.deepEqual(JSON.parse(storage.getItem("mindspaces")), [createMindspace("one")]);
+});
+
+test("local edits retain a newer sync base and stale sync-state updates are rejected", async () => {
+    const storage = createMemoryStorage();
+    const locks = { request: async (_name, _options, callback) => callback() };
+    const first = createLocalMindspaceRepository(storage, { locks });
+    const second = createLocalMindspaceRepository(storage, { locks });
+    await Promise.all([first.initialize(), second.initialize()]);
+    const oldState = await first.withExclusiveAccess(({ readSyncState }) => readSyncState());
+    const base = { id: "remote", revision: "revision-1", mindspace: null };
+    await second.withExclusiveAccess(({ readSyncState, replaceSyncStateIfUnchanged }) =>
+        replaceSyncStateIfUnchanged(readSyncState(), { mindspaces: [], syncBase: [base] }));
+
+    await first.create(createMindspace("local"));
+    const state = await first.withExclusiveAccess(({ readSyncState }) => readSyncState());
+    assert.deepEqual(state, { mindspaces: [createMindspace("local")], syncBase: [base] });
+    await assert.rejects(first.withExclusiveAccess(({ replaceSyncStateIfUnchanged }) =>
+        replaceSyncStateIfUnchanged(oldState, { mindspaces: [], syncBase: [] })),
+    LocalMindspacesChangedError);
+});
+
+test("rejects private or malformed sync bases without changing saved data", async () => {
+    const storage = createMemoryStorage();
+    const locks = { request: async (_name, _options, callback) => callback() };
+    const repository = createLocalMindspaceRepository(storage, { locks });
+    await repository.initialize();
+    await repository.create(createMindspace("one"));
+    const before = await repository.withExclusiveAccess(({ readSyncState }) => readSyncState());
+
+    await assert.rejects(repository.withExclusiveAccess(({ replaceSyncStateIfUnchanged }) =>
+        replaceSyncStateIfUnchanged(before, {
+            mindspaces: before.mindspaces,
+            syncBase: [{
+                id: "private", revision: "revision-1",
+                mindspace: { ...createMindspace("private"), private: true }
+            }]
+        })), /only valid public/);
+    await assert.rejects(repository.withExclusiveAccess(({ replaceSyncStateIfUnchanged }) =>
+        replaceSyncStateIfUnchanged(before, {
+            mindspaces: before.mindspaces,
+            syncBase: [{
+                id: "public", revision: "revision-1",
+                mindspace: { ...createMindspace("public"), privateContent: { ciphertext: "secret" } }
+            }]
+        })), /only valid public/);
+    await assert.rejects(repository.withExclusiveAccess(({ replaceSyncStateIfUnchanged }) =>
+        replaceSyncStateIfUnchanged(before, {
+            mindspaces: before.mindspaces,
+            syncBase: [{ id: "public", mindspace: createMindspace("public") }]
+        })), /unique versioned records/);
+    assert.deepEqual(JSON.parse(storage.getItem("mindspaces")), before.mindspaces);
+
+    storage.setItem("mindspaces", JSON.stringify({ version: 2, mindspaces: [], syncBase: [] }));
+    await assert.rejects(createLocalMindspaceRepository(storage).initialize(), /sync state is invalid/);
 });

@@ -1,12 +1,11 @@
 import { createLocalMindspaceRepository, LocalMindspacesChangedError } from "./mindspace-repository.js";
+import { createAccountLocalStorage } from "./account-local-storage.js";
 import {
     createPrfSalt,
     createPrivateVaultRepository,
     createRecoveryKey,
     createVaultKey,
-    decryptLegacyMindspaceContent,
     decryptVaultContent,
-    deriveLegacyMindspaceKey,
     encryptVaultContent,
     isValidPrivateVault,
     unwrapVaultKeyWithPasskey,
@@ -16,6 +15,10 @@ import {
 } from "./private-vault.js";
 
 const themeToggle = document.getElementById("theme-toggle");
+const accountGate = document.getElementById("account-gate");
+const accountGateStatus = document.getElementById("account-gate-status");
+const accountGateSignIn = document.getElementById("account-gate-sign-in");
+const accountGateRetry = document.getElementById("account-gate-retry");
 const themeIcon = themeToggle.querySelector("i");
 const isDarkModeOnLoad = localStorage.getItem("theme") === "dark";
 const addControl = document.querySelector(".add-control");
@@ -55,10 +58,6 @@ const mindspaceSearchClear = document.getElementById("mindspace-search-clear");
 const mindspaceSearchResults = document.getElementById("mindspace-search-results");
 const deleteConfirmation = document.getElementById("delete-confirmation");
 const backupConfirmation = document.getElementById("backup-confirmation");
-const importConfirmation = document.getElementById("import-confirmation");
-const importConfirmationPreview = document.getElementById("import-confirmation-preview");
-const importConfirmationMessage = document.getElementById("import-confirmation-message");
-const importConfirmationAccount = document.getElementById("import-confirmation-account");
 const conflictDialog = document.getElementById("conflict-dialog");
 const conflictForm = document.getElementById("conflict-form");
 const conflictPreview = document.getElementById("conflict-preview");
@@ -107,13 +106,6 @@ const mindspaceBackupExport = document.getElementById("mindspace-backup-export")
 const mindspaceBackupImport = document.getElementById("mindspace-backup-import");
 const mindspaceBackupFile = document.getElementById("mindspace-backup-file");
 const mindspaceBackupStatus = document.getElementById("mindspace-backup-status");
-const privatePasswordDialog = document.getElementById("private-password-dialog");
-const privatePasswordForm = document.getElementById("private-password-form");
-const privatePasswordConfirmButton = privatePasswordForm.querySelector('button[value="confirm"]');
-const privatePasswordInput = privatePasswordForm.querySelector(".private-password-input");
-const privatePasswordSlots = Array.from(privatePasswordForm.querySelectorAll(".private-password-slot"));
-const privatePasswordMessage = document.getElementById("private-password-message");
-const privatePasswordError = document.getElementById("private-password-error");
 const privateVaultDialog = document.getElementById("private-vault-dialog");
 const privateVaultForm = document.getElementById("private-vault-form");
 const privateVaultTitle = document.getElementById("private-vault-title");
@@ -128,9 +120,13 @@ const privateVaultSubmit = document.getElementById("private-vault-submit");
 const privateVaultError = document.getElementById("private-vault-error");
 const recentMindspacesStorageKey = "recentMindspaces";
 const recentMindspacesLimit = 8;
-const mindspaceRepository = createLocalMindspaceRepository(localStorage, { locks: navigator.locks || null });
+let accountStorage = null;
+let mindspaceRepository = null;
+let privateVaultRepository = null;
+let activeAccountUid = null;
+let sessionTransitionPending = false;
+let accountSessionGeneration = 0;
 const mindspaceSnapshotBaselines = new WeakMap();
-const privateVaultRepository = createPrivateVaultRepository(localStorage);
 let accountAuthPromise;
 const mindspaceIdleLockDelay = 60 * 1000;
 const sidebarDropdownAnimationDuration = 220;
@@ -155,7 +151,6 @@ const mindspaceActionsBackdrop = document.getElementById("mindspace-actions-back
 let mindspaceEditMode = null;
 let renamingMindspaceId = null;
 let renamingLink = null;
-let privatePasswordValidator = null;
 let privateVaultDialogMode = null;
 let privateVaultDialogValidator = null;
 let privateVaultDialogResult = null;
@@ -262,8 +257,8 @@ function lockPageScrollForModal() {
 }
 
 function unlockPageScrollForModal() {
-    if (deleteConfirmation.open || backupConfirmation.open || importConfirmation.open || conflictDialog.open || accountAuthDialog.open || accountPrototypeDialog.open ||
-        privatePasswordDialog.open || privateVaultDialog.open || favoriteIconDialog.open) return;
+    if (deleteConfirmation.open || backupConfirmation.open || conflictDialog.open || accountAuthDialog.open || accountPrototypeDialog.open ||
+        privateVaultDialog.open || favoriteIconDialog.open) return;
 
     document.documentElement.classList.remove("modal-open");
     document.body.classList.remove("modal-open");
@@ -274,8 +269,8 @@ function unlockPageScrollForModal() {
 }
 
 function updateModalViewport() {
-    if (!deleteConfirmation.open && !backupConfirmation.open && !importConfirmation.open && !conflictDialog.open && !accountAuthDialog.open && !accountPrototypeDialog.open &&
-        !privatePasswordDialog.open && !privateVaultDialog.open && !favoriteIconDialog.open) return;
+    if (!deleteConfirmation.open && !backupConfirmation.open && !conflictDialog.open && !accountAuthDialog.open && !accountPrototypeDialog.open &&
+        !privateVaultDialog.open && !favoriteIconDialog.open) return;
 
     const viewport = window.visualViewport;
     const viewportTop = viewport ? viewport.offsetTop : 0;
@@ -392,7 +387,9 @@ async function getAccountAuth() {
             createAccountAuth({
                 dialog: accountAuthDialog,
                 openDialog: showMindspaceModal,
-                copyLocalMindspaces: copyLocalMindspacesToAccount
+                onSessionChange: handleAccountSessionChange,
+                onSessionError: handleAccountSessionError,
+                beforeSignOut: flushAllMindspaceDocumentSaves
             })
         );
     }
@@ -411,19 +408,19 @@ async function openAccountAuth() {
     }
 }
 
-[deleteConfirmation, backupConfirmation, importConfirmation, conflictDialog, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, privateVaultDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, conflictDialog, accountAuthDialog, accountPrototypeDialog, privateVaultDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("cancel", (event) => {
         event.preventDefault();
         const returnValue = dialog === accountAuthDialog
             ? "close"
-            : dialog === conflictDialog || dialog === privatePasswordDialog || dialog === privateVaultDialog || dialog === favoriteIconDialog
+            : dialog === conflictDialog || dialog === privateVaultDialog || dialog === favoriteIconDialog
                 ? "cancel"
                 : "no";
         closeMindspaceModal(dialog, returnValue);
     });
 });
 
-[deleteConfirmation, backupConfirmation, importConfirmation, accountAuthDialog, accountPrototypeDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, accountAuthDialog, accountPrototypeDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("submit", (event) => {
         if (!(event.target instanceof HTMLFormElement) || event.target.method !== "dialog") return;
         event.preventDefault();
@@ -433,6 +430,11 @@ async function openAccountAuth() {
 
 function getMindspaces() {
     const mindspaces = mindspaceRepository.getSnapshot();
+    if (Array.isArray(mindspaces) && mindspaces.some((mindspace) =>
+        mindspace && (mindspace.privatePassword !== undefined ||
+            (mindspace.privateContent && mindspace.privateContent.version !== 3)))) {
+        throw new Error("Old PIN-protected MindSpaces are no longer supported. The saved data has not been deleted.");
+    }
     if (!Array.isArray(mindspaces) || mindspaces.some((mindspace) => !isValidMindspace(mindspace))) {
         throw new Error("Stored MindSpaces must be an array of valid MindSpaces.");
     }
@@ -452,19 +454,15 @@ function isValidMindspace(mindspace) {
         (mindspace.favoriteIcon === undefined ||
             favoriteIconChoices.some((icon) => icon.id === mindspace.favoriteIcon)) &&
         (mindspace.private === undefined || typeof mindspace.private === "boolean") &&
-        (mindspace.privatePassword === undefined ||
-            (typeof mindspace.privatePassword === "string" && /^\d{4}$/.test(mindspace.privatePassword))) &&
+        mindspace.privatePassword === undefined &&
         (mindspace.content === undefined || typeof mindspace.content === "string") &&
-        (mindspace.privateContent === undefined ||
-            (mindspace.privateContent &&
-                [1, 2, 3].includes(mindspace.privateContent.version) &&
+        (mindspace.private
+            ? (mindspace.content === undefined && mindspace.privateContent &&
+                mindspace.privateContent.version === 3 &&
                 typeof mindspace.privateContent.iv === "string" &&
                 typeof mindspace.privateContent.ciphertext === "string" &&
-                (mindspace.privateContent.version === 3
-                    ? typeof mindspace.privateContent.preview === "string"
-                    : typeof mindspace.privateContent.salt === "string" &&
-                        (mindspace.privateContent.version !== 2 ||
-                            typeof mindspace.privateContent.preview === "string")))));
+                typeof mindspace.privateContent.preview === "string")
+            : mindspace.privateContent === undefined));
 }
 
 function bytesToBase64(bytes) {
@@ -473,23 +471,6 @@ function bytesToBase64(bytes) {
         binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
     }
     return btoa(binary);
-}
-
-async function encryptMindspaceContent(content, key, salt) {
-    const safeContent = sanitizeMindspaceContent(content);
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const ciphertext = await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv },
-        key,
-        documentEncoder.encode(safeContent)
-    );
-    return {
-        version: 2,
-        salt: bytesToBase64(salt),
-        iv: bytesToBase64(iv),
-        ciphertext: bytesToBase64(new Uint8Array(ciphertext)),
-        preview: await createMindspaceEncryptedPreview(safeContent, key)
-    };
 }
 
 async function encryptPrivateVaultMindspaceContent(content, key, mindspaceId) {
@@ -528,21 +509,6 @@ async function createMindspaceEncryptedPreview(content, key) {
         textNode.textContent = encryptedTexts[index];
     });
     return container.innerHTML;
-}
-
-async function decryptMindspaceContent(mindspace, pin, vaultKey = null) {
-    const encryptedContent = mindspace.privateContent;
-    if (!encryptedContent) return null;
-
-    if (encryptedContent.version === 3) {
-        if (!vaultKey) throw new Error("The private vault must be unlocked before opening this MindSpace.");
-        return {
-            key: vaultKey,
-            content: await decryptVaultContent(encryptedContent, vaultKey, mindspace.id)
-        };
-    }
-
-    return decryptLegacyMindspaceContent(encryptedContent, pin);
 }
 
 function sanitizeMindspaceContent(content) {
@@ -666,7 +632,7 @@ async function restoreMindspaceBackup(file) {
         } else {
             privateVaultRepository.clear();
         }
-        localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(backup.recentMindspaceIds));
+        accountStorage.setItem(recentMindspacesStorageKey, JSON.stringify(backup.recentMindspaceIds));
         if (backup.theme) localStorage.setItem("theme", backup.theme);
         else localStorage.removeItem("theme");
         window.location.reload();
@@ -1177,7 +1143,7 @@ function setMindspaceEditMode(mode) {
 }
 
 function getRecentMindspaceIds() {
-    const storedIdsValue = localStorage.getItem(recentMindspacesStorageKey);
+    const storedIdsValue = accountStorage.getItem(recentMindspacesStorageKey);
     if (!storedIdsValue) return [];
 
     const storedIds = JSON.parse(storedIdsValue);
@@ -1193,7 +1159,7 @@ function getRecentMindspaceIds() {
     }).filter(Boolean);
     const ids = [...new Set(validIds)].slice(0, recentMindspacesLimit);
     if (ids.length !== storedIds.length || ids.some((id, index) => id !== storedIds[index])) {
-        localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
+        accountStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
     }
     return ids;
 }
@@ -1217,7 +1183,7 @@ function renderRecentMindspaces() {
 function rememberOpenedMindspace(id) {
     const ids = getRecentMindspaceIds().filter((recentId) => recentId !== id);
     ids.unshift(id);
-    localStorage.setItem(
+    accountStorage.setItem(
         recentMindspacesStorageKey,
         JSON.stringify(ids.slice(0, recentMindspacesLimit))
     );
@@ -1226,7 +1192,7 @@ function rememberOpenedMindspace(id) {
 
 function removeMindspaceIdFromRecentIds(id) {
     const ids = getRecentMindspaceIds().filter((recentId) => recentId !== id);
-    localStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
+    accountStorage.setItem(recentMindspacesStorageKey, JSON.stringify(ids));
 }
 
 function normalizeDocumentEditorRootLine(editor) {
@@ -1550,76 +1516,6 @@ function confirmMindspaceDeletion() {
     });
 }
 
-function confirmLocalMindspaceImport({ email = null, count = null } = {}) {
-    importConfirmationMessage.textContent = count === null
-        ? "Copy the non-private MindSpaces in this browser to your account?"
-        : `Copy ${count} non-private MindSpace${count === 1 ? "" : "s"} from this browser to your account?`;
-    importConfirmationAccount.hidden = email === null;
-    importConfirmationAccount.textContent = email === null ? "" : `Account: ${email}`;
-    return new Promise((resolve) => {
-        importConfirmation.returnValue = "no";
-        importConfirmation.addEventListener("close", () => {
-            resolve(importConfirmation.returnValue === "yes");
-        }, { once: true });
-        showMindspaceModal(importConfirmation);
-    });
-}
-
-async function copyLocalMindspacesToAccount(user, isCurrentAccount) {
-    await closeMindspaceModal(accountAuthDialog, "close");
-    try {
-        if (mindspaceId !== null) {
-            await navigateToHome();
-            if (mindspaceId !== null) throw new Error("Return to Home before copying MindSpaces.");
-        }
-
-        const [{ createAccountMindspaceRepository }, { importLocalMindspaces }] = await Promise.all([
-            import("./firebase-mindspace-client.js"),
-            import("./mindspace-import.js")
-        ]);
-        const result = await importLocalMindspaces({
-            localRepository: mindspaceRepository,
-            accountRepository: createAccountMindspaceRepository(user.uid),
-            isCurrentAccount,
-            confirmImport: async (count) => {
-                const confirmed = await confirmLocalMindspaceImport({ email: user.email, count });
-                if (confirmed) accountSyncStatus.textContent = "Copying MindSpaces to your account…";
-                return confirmed;
-            },
-            resolveConflict: requestMindspaceConflictResolution
-        });
-        if (mindspaceId === null) {
-            renderMindspaces();
-            renderRecentMindspaces();
-        }
-
-        const progress = `${result.imported} copied, ${result.unchanged} already present, ` +
-            `${result.resolved} conflict${result.resolved === 1 ? "" : "s"} resolved.`;
-        if (result.status === "empty") {
-            accountSyncStatus.textContent = "There are no non-private MindSpaces in this browser to copy.";
-        } else if (result.status === "cancelled") {
-            accountSyncStatus.textContent = "Copy cancelled. No MindSpaces were copied.";
-        } else if (result.status === "conflicts-cancelled") {
-            accountSyncStatus.textContent = `Copy stopped with conflicts unresolved. ${progress} You can retry later.`;
-        } else if (result.status === "account-changed" || result.status === "account-missing") {
-            const reason = result.status === "account-changed" ? "changed" : "was deleted";
-            accountSyncStatus.textContent = `The account version ${reason}. ${progress} The local version was kept; retry the copy if needed.`;
-        } else if (result.status === "completed") {
-            accountSyncStatus.textContent = `${progress} Further changes are not automatically synced.`;
-        } else {
-            throw new Error(`Unknown MindSpace import status: ${result.status}`);
-        }
-    } catch (error) {
-        console.error("Could not complete the MindSpace copy.", error);
-        if (mindspaceId === null) {
-            renderMindspaces();
-            renderRecentMindspaces();
-        }
-        const detail = error instanceof Error ? error.message : "An unexpected error occurred.";
-        accountSyncStatus.textContent = `Copy stopped. Some MindSpaces may already have been copied. ${detail}`;
-    }
-}
-
 function describeConflictFavorite(mindspace) {
     const icon = favoriteIconChoices.find((choice) => choice.id === (mindspace.favoriteIcon || "star"));
     return `Favorite: ${mindspace.favorite ? "On" : "Off"} · Icon: ${icon.label}`;
@@ -1753,40 +1649,6 @@ conflictForm.addEventListener("submit", (event) => {
     }
     closeMindspaceModal(conflictDialog, "confirm");
 });
-
-function requestPrivatePassword(message, validator = null) {
-    return new Promise((resolve) => {
-        privatePasswordInput.value = "";
-        privatePasswordSlots.forEach((slot) => {
-            slot.textContent = "";
-            slot.classList.remove("is-invalid");
-            slot.classList.remove("is-valid");
-        });
-        privatePasswordMessage.textContent = message;
-        privatePasswordError.textContent = "Incorrect PIN. Please try again.";
-        privatePasswordError.hidden = true;
-        privatePasswordValidator = validator;
-        privatePasswordConfirmButton.hidden = validator !== null;
-        privatePasswordDialog.returnValue = "cancel";
-
-        privatePasswordDialog.addEventListener("close", () => {
-            const pin = privatePasswordInput.value;
-            resolve(privatePasswordDialog.returnValue === "confirm" ? pin : null);
-            privatePasswordForm.reset();
-            privatePasswordValidator = null;
-            privatePasswordMessage.textContent = "Enter the old PIN once to migrate this private MindSpace.";
-            privatePasswordError.textContent = "Incorrect PIN. Please try again.";
-            privatePasswordError.hidden = true;
-            privatePasswordSlots.forEach((slot) => {
-                slot.classList.remove("is-invalid");
-                slot.classList.remove("is-valid");
-            });
-        }, { once: true });
-
-        showMindspaceModal(privatePasswordDialog);
-        privatePasswordInput.focus();
-    });
-}
 
 function requestPrivateVaultDialog({ mode, title, message, recoveryKey = "", validator = null }) {
     return new Promise((resolve) => {
@@ -2033,38 +1895,9 @@ async function replacePrivateVaultRecoveryKey() {
 
 async function promptToUnlockMindspace(mindspace) {
     try {
-        if (mindspace.privateContent.version === 3) {
-            const key = await getPrivateVaultKey();
-            if (!key) return null;
-            return await decryptMindspaceContent(mindspace, null, key);
-        }
-
-        let decryptedContent = null;
-        const pin = await requestPrivatePassword(
-            "Enter the old four-digit PIN once to migrate this private MindSpace.",
-            async (legacyPin) => {
-                decryptedContent = await decryptMindspaceContent(mindspace, legacyPin);
-                return decryptedContent !== null;
-            }
-        );
-        if (pin === null || !decryptedContent) return null;
-
-        const key = await getPrivateVaultKey(true);
+        const key = await getPrivateVaultKey();
         if (!key) return null;
-        const migratedContent = await encryptPrivateVaultMindspaceContent(
-            decryptedContent.content,
-            key,
-            mindspace.id
-        );
-        const mindspaces = getMindspaces();
-        const storedMindspace = mindspaces.find((item) => item.id === mindspace.id);
-        if (!storedMindspace) {
-            throw new Error("The MindSpace disappeared during private-content migration.");
-        }
-        storedMindspace.privateContent = migratedContent;
-        await saveMindspaces(mindspaces);
-        mindspace.privateContent = migratedContent;
-        return { key, content: decryptedContent.content };
+        return { key, content: await decryptVaultContent(mindspace.privateContent, key, mindspace.id) };
     } catch (error) {
         console.error("Could not unlock the private MindSpace.", error);
         accountSyncStatus.textContent = error instanceof Error
@@ -2114,39 +1947,6 @@ async function setMindspacePrivate(mindspace) {
     return true;
 }
 
-async function migrateLegacyPrivateMindspaces() {
-    const mindspaces = getMindspaces();
-    let changed = false;
-
-    for (const mindspace of mindspaces) {
-        if (!mindspace.private) continue;
-        if (mindspace.privatePassword) {
-            if (!mindspace.privateContent) {
-                const salt = crypto.getRandomValues(new Uint8Array(16));
-                const key = await deriveLegacyMindspaceKey(mindspace.privatePassword, salt);
-                mindspace.privateContent = await encryptMindspaceContent(
-                    sanitizeMindspaceContent(mindspace.content || ""),
-                    key,
-                    salt
-                );
-            }
-            delete mindspace.privatePassword;
-            delete mindspace.content;
-            changed = true;
-        }
-
-        if (!mindspace.privateContent) {
-            throw new Error(`Private MindSpace "${mindspace.name}" has no encrypted content or legacy PIN.`);
-        }
-
-        if (mindspace.content !== undefined) {
-            throw new Error(`Private MindSpace "${mindspace.name}" still contains unencrypted content.`);
-        }
-    }
-
-    if (changed) await saveMindspaces(mindspaces);
-}
-
 async function verifyMindspaceAccess(mindspace) {
     if (!mindspace.private) return true;
 
@@ -2165,7 +1965,7 @@ async function persistMindspaceDocument(mindspaceId, state) {
             throw new Error("The private MindSpace is locked and cannot be saved.");
         }
         if (mindspace.privateContent.version !== 3) {
-            throw new Error("The private MindSpace must be migrated before it can be saved.");
+            throw new Error("This private MindSpace format is not supported.");
         }
         mindspace.privateContent = await encryptPrivateVaultMindspaceContent(content, key, mindspace.id);
         delete mindspace.content;
@@ -2211,9 +2011,17 @@ async function flushMindspaceDocumentSave(mindspaceId) {
         window.clearTimeout(state.saveTimer);
         state.saveTimer = null;
         enqueueMindspaceDocumentSave(mindspaceId, state);
+    } else if (state.saveError) {
+        enqueueMindspaceDocumentSave(mindspaceId, state);
     }
     await state.saveQueue;
     if (state.saveError) throw state.saveError;
+}
+
+async function flushAllMindspaceDocumentSaves() {
+    for (const id of mindspaceDocumentStates.keys()) {
+        await flushMindspaceDocumentSave(id);
+    }
 }
 
 function clearMindspaceIdleTimer() {
@@ -2296,76 +2104,6 @@ async function lockOpenedMindspace(mindspaceId) {
     }
 }
 
-privatePasswordForm.addEventListener("submit", async (event) => {
-    const submitter = event.submitter;
-    if (submitter && submitter.value === "cancel") {
-        event.preventDefault();
-        closeMindspaceModal(privatePasswordDialog, "cancel");
-        return;
-    }
-
-    const pin = privatePasswordInput.value;
-    event.preventDefault();
-    if (!/^\d{4}$/.test(pin)) {
-        privatePasswordSlots.forEach((slot) => {
-            slot.classList.add("is-invalid");
-            window.setTimeout(() => slot.classList.remove("is-invalid"), 650);
-        });
-        return;
-    }
-
-    if (privatePasswordValidator) {
-        try {
-            if (!(await privatePasswordValidator(pin))) {
-                privatePasswordError.textContent = "Incorrect PIN. Please try again.";
-                privatePasswordError.hidden = false;
-                privatePasswordInput.value = "";
-                privatePasswordSlots.forEach((slot) => {
-                    slot.textContent = "";
-                    slot.classList.add("is-invalid");
-                    window.setTimeout(() => slot.classList.remove("is-invalid"), 650);
-                });
-                privatePasswordInput.focus();
-                return;
-            }
-        } catch (error) {
-            console.error("Could not verify the legacy MindSpace PIN.", error);
-            privatePasswordError.textContent = "Could not migrate this private MindSpace. Please try again.";
-            privatePasswordError.hidden = false;
-            return;
-        }
-    }
-
-    privatePasswordSlots.forEach((slot) => slot.classList.add("is-valid"));
-    await new Promise((resolve) => window.setTimeout(resolve, 650));
-    if (privatePasswordDialog.open) await closeMindspaceModal(privatePasswordDialog, "confirm");
-});
-
-privatePasswordInput.addEventListener("input", () => {
-    const enteredValue = privatePasswordInput.value;
-    const containsNonDigit = /\D/.test(enteredValue);
-    privatePasswordInput.value = enteredValue.replace(/\D/g, "").slice(0, 4);
-    privatePasswordSlots.forEach((slot, index) => {
-        slot.textContent = privatePasswordInput.value[index] ? "•" : "";
-        slot.classList.remove("is-invalid");
-        slot.classList.remove("is-valid");
-    });
-    privatePasswordError.textContent = containsNonDigit
-        ? "Only numbers are allowed."
-        : "Incorrect PIN. Please try again.";
-    privatePasswordError.hidden = !containsNonDigit;
-    if (privatePasswordInput.value.length === 4 && privatePasswordValidator) {
-        privatePasswordForm.requestSubmit();
-    }
-});
-
-privatePasswordInput.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-        event.preventDefault();
-        privatePasswordForm.requestSubmit();
-    }
-});
-
 function showMindspaceDocument(mindspaceOrName, content = "") {
     const title = document.createElement("h1");
     title.className = "document-title";
@@ -2446,11 +2184,7 @@ function showLockedMindspaceDocument(mindspace) {
     encryptedText.className = "document-editor encrypted-preview";
     encryptedText.setAttribute("role", "note");
     encryptedText.setAttribute("aria-label", "Encrypted MindSpace text");
-    if ([2, 3].includes(mindspace.privateContent.version)) {
-        encryptedText.innerHTML = sanitizeMindspaceContent(mindspace.privateContent.preview);
-    } else {
-        encryptedText.textContent = mindspace.privateContent.ciphertext;
-    }
+    encryptedText.innerHTML = sanitizeMindspaceContent(mindspace.privateContent.preview);
 
     document.body.classList.add("document-open");
     main.classList.add("document-view");
@@ -2736,7 +2470,7 @@ const legacyMindspaceName = mindspaceSearchParams.get("mindspace");
 
 async function initializeMindspaces() {
     await mindspaceRepository.initialize();
-    await migrateLegacyPrivateMindspaces();
+    getMindspaces();
     renderRecentMindspaces();
 
     let openedMindspace = mindspaceId === null
@@ -2759,6 +2493,10 @@ async function initializeMindspaces() {
     }
 
     if (!openedMindspace && mindspaceId !== null) {
+        const homeUrl = new URL(window.location.href);
+        homeUrl.searchParams.delete("mindspaceId");
+        window.history.replaceState({}, "", homeUrl);
+        mindspaceId = null;
         renderMindspaces();
         return;
     }
@@ -3689,7 +3427,7 @@ deleteConfirmation.addEventListener("click", (event) => {
     dismissEscapeModes();
 });
 
-[deleteConfirmation, backupConfirmation, importConfirmation, conflictDialog, accountAuthDialog, accountPrototypeDialog, privatePasswordDialog, privateVaultDialog, favoriteIconDialog].forEach((dialog) => {
+[deleteConfirmation, backupConfirmation, conflictDialog, accountAuthDialog, accountPrototypeDialog, privateVaultDialog, favoriteIconDialog].forEach((dialog) => {
     dialog.addEventListener("close", unlockPageScrollForModal);
 });
 
@@ -3702,12 +3440,6 @@ if (navigator.virtualKeyboard) {
     navigator.virtualKeyboard.addEventListener("geometrychange", updateModalViewport);
 }
 
-privatePasswordDialog.addEventListener("click", (event) => {
-    if (event.target !== privatePasswordDialog) return;
-    closeMindspaceModal(privatePasswordDialog, "cancel");
-    dismissEscapeModes();
-});
-
 privateVaultDialog.addEventListener("click", (event) => {
     if (event.target !== privateVaultDialog) return;
     closeMindspaceModal(privateVaultDialog, "cancel");
@@ -3718,12 +3450,6 @@ backupConfirmation.addEventListener("click", (event) => {
     if (event.target !== backupConfirmation) return;
     closeMindspaceModal(backupConfirmation, "no");
     dismissEscapeModes();
-});
-
-importConfirmation.addEventListener("click", (event) => {
-    event.stopPropagation();
-    if (event.target !== importConfirmation) return;
-    closeMindspaceModal(importConfirmation, "no");
 });
 
 conflictDialog.addEventListener("click", (event) => {
@@ -3778,7 +3504,7 @@ document.addEventListener("click", (event) => {
     }
 
     if (mindspaceEditMode &&
-        !occurredWithin(".mindspace-edit-wrapper, .mindspace, .document-title-input, #delete-confirmation, #private-password-dialog")) {
+        !occurredWithin(".mindspace-edit-wrapper, .mindspace, .document-title-input, #delete-confirmation")) {
         dismissEscapeModes();
     }
     if (!nameInput.hidden && !occurredWithin(".add-control")) {
@@ -3795,7 +3521,7 @@ document.addEventListener("keydown", (event) => {
     }
 
     if (event.key === "Tab") {
-        if (!importConfirmation.open && !conflictDialog.open && mindspaceEditToggle.getAttribute("aria-expanded") === "true" &&
+        if (!conflictDialog.open && mindspaceEditToggle.getAttribute("aria-expanded") === "true" &&
             mindspaceEditWrapper.closest(".document-title-row")) {
             event.preventDefault();
             const buttons = Array.from(mindspaceEditMenu.querySelectorAll("button:not([hidden])"));
@@ -3806,10 +3532,10 @@ document.addEventListener("keydown", (event) => {
             buttons[nextIndex]?.focus();
             return;
         }
-        const modalIsOpen = deleteConfirmation.open || backupConfirmation.open || importConfirmation.open || conflictDialog.open ||
+        const modalIsOpen = deleteConfirmation.open || backupConfirmation.open || conflictDialog.open ||
             accountAuthDialog.open || accountPrototypeDialog.open ||
-            privatePasswordDialog.open || privateVaultDialog.open || favoriteIconDialog.open;
-        if (!document.body.classList.contains("document-open") && !modalIsOpen) event.preventDefault();
+            privateVaultDialog.open || favoriteIconDialog.open;
+        if (accountGate.hidden && !document.body.classList.contains("document-open") && !modalIsOpen) event.preventDefault();
     }
 
     if (event.key === "Enter" && mindspaceEditMode) {
@@ -3830,11 +3556,6 @@ document.addEventListener("keydown", (event) => {
         if (conflictDialog.open) {
             event.preventDefault();
             closeMindspaceModal(conflictDialog, "cancel");
-            return;
-        }
-        if (importConfirmation.open) {
-            event.preventDefault();
-            closeMindspaceModal(importConfirmation, "no");
             return;
         }
         if (accountAuthDialog.open) {
@@ -3873,6 +3594,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 window.addEventListener("popstate", async () => {
+    if (!activeAccountUid || pageLayout.hidden) return;
     const url = new URL(window.location.href);
     const nextMindspaceId = url.searchParams.get("mindspaceId");
     if (nextMindspaceId) await navigateToMindspace(nextMindspaceId, { updateHistory: false });
@@ -3880,27 +3602,97 @@ window.addEventListener("popstate", async () => {
 });
 
 window.addEventListener("storage", (event) => {
-    if (event.storageArea !== localStorage || event.key !== "mindspaces") return;
+    if (!accountStorage || event.storageArea !== localStorage ||
+        event.key !== accountStorage.storageKey("mindspaces")) return;
     accountSyncStatus.textContent = "MindSpaces changed in another tab. Preserve any unsaved text, then reload before making changes.";
 });
 
-initializeMindspaces().catch((error) => {
-    console.error("Could not initialize MindSpaces.", error);
-    const message = document.createElement("p");
-    message.textContent = "MindSpaces could not be loaded. Check the saved data or browser support, then try again.";
-    main.replaceChildren(accountSyncStatus, message);
+async function handleAccountSessionChange(uid) {
+    if (sessionTransitionPending) return;
+    if (activeAccountUid && uid !== activeAccountUid) {
+        accountSessionGeneration += 1;
+        sessionTransitionPending = true;
+        pageLayout.hidden = true;
+        mindspaceActionsBackdrop.hidden = true;
+        accountGate.hidden = false;
+        accountGateSignIn.hidden = true;
+        accountGateRetry.hidden = true;
+        accountGateStatus.textContent = "Account changed. Saving any pending edits…";
+        document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close("cancel"));
+        try {
+            await flushAllMindspaceDocumentSaves();
+            window.location.reload();
+        } catch (error) {
+            console.error("Could not save changes before switching accounts.", error);
+            sessionTransitionPending = false;
+            accountGateStatus.textContent = "Could not save pending edits. Do not close this tab; check storage and try again.";
+            accountGateRetry.hidden = false;
+            accountGateRetry.onclick = () => handleAccountSessionChange(uid);
+        }
+        return;
+    }
+
+    if (!uid) {
+        accountGateStatus.textContent = "Sign in to create and open your MindSpaces.";
+        accountGateSignIn.hidden = false;
+        accountGateRetry.hidden = true;
+        return;
+    }
+    if (activeAccountUid) return;
+
+    const generation = ++accountSessionGeneration;
+    activeAccountUid = uid;
+    accountStorage = createAccountLocalStorage(localStorage, uid);
+    mindspaceRepository = createLocalMindspaceRepository(accountStorage, { locks: navigator.locks || null });
+    privateVaultRepository = createPrivateVaultRepository(accountStorage);
+    try {
+        await initializeMindspaces();
+    } catch (error) {
+        console.error("Could not initialize MindSpaces.", error);
+        const message = document.createElement("p");
+        message.textContent = error instanceof Error
+            ? error.message
+            : "MindSpaces could not be loaded. Check the saved data or browser support, then try again.";
+        main.replaceChildren(accountSyncStatus, message);
+    }
+    if (generation !== accountSessionGeneration || sessionTransitionPending) return;
+    accountGate.hidden = true;
+    pageLayout.hidden = false;
+    updateNavigationLayout();
+    updateMindspaceEditPlacement();
+    updateSidebarClipping();
+}
+
+function handleAccountSessionError(error) {
+    console.error("Could not verify the account session.", error);
+    accountSessionGeneration += 1;
+    pageLayout.hidden = true;
+    mindspaceActionsBackdrop.hidden = true;
+    accountGate.hidden = false;
+    document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close("cancel"));
+    accountGateSignIn.hidden = true;
+    accountGateRetry.hidden = false;
+    accountGateStatus.textContent = "Account status could not be loaded. Try again.";
+    accountGateRetry.onclick = async () => {
+        try {
+            await flushAllMindspaceDocumentSaves();
+            window.location.reload();
+        } catch (saveError) {
+            console.error("Could not save changes before retrying.", saveError);
+            accountGateStatus.textContent = "Could not save pending edits. Do not close this tab; check storage and try again.";
+        }
+    };
+}
+
+accountGateSignIn.addEventListener("click", openAccountAuth);
+getAccountAuth().catch((error) => {
+    accountAuthPromise = null;
+    handleAccountSessionError(error);
 });
 
 const emailLinkParameters = new URLSearchParams(window.location.search);
 if (emailLinkParameters.get("mode") === "signIn" && emailLinkParameters.has("oobCode")) {
     openAccountAuth();
-}
-
-if (import.meta.env?.DEV && emailLinkParameters.get("preview") === "import-confirmation") {
-    importConfirmationPreview.hidden = false;
-    confirmLocalMindspaceImport().catch((error) => {
-        console.error("Could not open the import confirmation preview.", error);
-    });
 }
 
 if (import.meta.env?.DEV && emailLinkParameters.get("preview") === "conflict") {
