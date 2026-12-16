@@ -40,6 +40,7 @@ function createController(options = {}) {
         enabled: true,
         localRepository: options.localRepository,
         createAccountRepository: options.createAccountRepository,
+        createPrivateAccountRepository: options.createPrivateAccountRepository,
         isSessionCurrent: options.isSessionCurrent || (() => true),
         shouldDeferPull: () => false,
         onResult: options.onResult || (() => {}),
@@ -232,6 +233,47 @@ test("reports initialization errors and retries on a later request", async () =>
     await controller.request();
     assert.deepEqual(errors, ["Offline"]);
     assert.equal(attempts, 2);
+});
+
+test("initializes the private repository and registers each account listener only once", async () => {
+    const local = await localRepository();
+    const publicAccount = accountRepository();
+    let publicWatches = 0;
+    let privateWatches = 0;
+    let privateReads = 0;
+    let publicStops = 0;
+    let privateStops = 0;
+    publicAccount.watchChanges = () => {
+        publicWatches += 1;
+        return () => { publicStops += 1; };
+    };
+    const privateAccount = {
+        async list() {
+            privateReads += 1;
+            return [];
+        },
+        async compareAndSet() {
+            throw new Error("No private records should be written.");
+        },
+        watchChanges() {
+            privateWatches += 1;
+            return () => { privateStops += 1; };
+        }
+    };
+    const controller = createController({
+        localRepository: local,
+        createAccountRepository: async () => publicAccount,
+        createPrivateAccountRepository: async () => privateAccount
+    });
+
+    await controller.request();
+    await controller.request();
+    assert.equal(privateReads, 2);
+    assert.equal(publicWatches, 1);
+    assert.equal(privateWatches, 1);
+    controller.stop();
+    assert.equal(publicStops, 1);
+    assert.equal(privateStops, 1);
 });
 
 test("restarts synchronization on account changes and unregisters the listener on stop", async () => {

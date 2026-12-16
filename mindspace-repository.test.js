@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLocalMindspaceRepository, LocalMindspacesChangedError } from "./mindspace-repository.js";
+import {
+    createLocalMindspaceRepository,
+    LocalMindspacesChangedError,
+    SyncedMindspacePrivacyError
+} from "./mindspace-repository.js";
 
 function createMemoryStorage(initialValue = null) {
     const values = new Map();
@@ -258,4 +262,60 @@ test("rejects private or malformed sync bases without changing saved data", asyn
 
     storage.setItem("mindspaces", JSON.stringify({ version: 2, mindspaces: [], syncBase: [] }));
     await assert.rejects(createLocalMindspaceRepository(storage).initialize(), /sync state is invalid/);
+});
+
+test("persists encrypted private sync baselines and rejects plaintext or privacy changes", async () => {
+    const storage = createMemoryStorage();
+    const locks = { request: async (_name, _options, callback) => callback() };
+    const repository = createLocalMindspaceRepository(storage, { locks });
+    await repository.initialize();
+    const privateMindspace = {
+        id: "private",
+        name: "Private MindSpace",
+        favorite: false,
+        private: true,
+        privateSyncPayload: {
+            version: 1,
+            iv: "A".repeat(16),
+            ciphertext: "B".repeat(48)
+        }
+    };
+    const privateBase = {
+        id: privateMindspace.id,
+        revision: "revision-1",
+        payload: privateMindspace.privateSyncPayload
+    };
+
+    await repository.withExclusiveAccess(({ readSyncState, replaceSyncStateIfUnchanged }) => {
+        const state = readSyncState();
+        replaceSyncStateIfUnchanged(state, {
+            mindspaces: [privateMindspace],
+            syncBase: [],
+            privateSyncBase: [privateBase]
+        });
+    });
+
+    const restarted = createLocalMindspaceRepository(storage, { locks });
+    await restarted.initialize();
+    assert.deepEqual(await restarted.withExclusiveAccess(({ readSyncState }) => readSyncState()), {
+        mindspaces: [privateMindspace],
+        syncBase: [],
+        privateSyncBase: [privateBase]
+    });
+
+    await assert.rejects(restarted.withExclusiveAccess(({ readSyncState, replaceSyncStateIfUnchanged }) => {
+        const state = readSyncState();
+        replaceSyncStateIfUnchanged(state, {
+            ...state,
+            privateSyncBase: [{
+                ...privateBase,
+                payload: { ...privateBase.payload, name: "must-not-be-persisted" }
+            }]
+        });
+    }), /encrypted version records/);
+    await assert.rejects(restarted.replaceAll([{
+        ...privateMindspace,
+        private: false,
+        content: "Now public"
+    }]), SyncedMindspacePrivacyError);
 });

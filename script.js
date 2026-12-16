@@ -4,12 +4,16 @@ import { acquireMindspaceEditorAccess } from "./mindspace-editor-access.js";
 import { createWebsiteSync } from "./website-sync.js";
 import {
     createPrfSalt,
+    createPrivateVaultFromRecoveryRecord,
     createPrivateVaultRepository,
     createRecoveryKey,
     createVaultKey,
     decryptVaultContent,
+    decryptPrivateMindspaceEnvelope,
     encryptVaultContent,
+    encryptPrivateMindspaceEnvelope,
     isValidPrivateVault,
+    isValidPrivateMindspaceEnvelope,
     unwrapVaultKeyWithPasskey,
     unwrapVaultKeyWithRecoveryKey,
     wrapVaultKeyWithPasskey,
@@ -195,6 +199,7 @@ let favoriteIconMindspaceId = null;
 let conflictState = null;
 let conflictEditorState = null;
 const unlockedMindspaceKeys = new Map();
+const privateMetadataAccessKeys = new Map();
 const mindspaceDocumentStates = new Map();
 const collapsedMindspaceSections = new Set();
 const documentEncoder = new TextEncoder();
@@ -342,6 +347,19 @@ function showMindspaceModal(dialog) {
             }
         });
     }
+
+}
+
+async function createPrivateVaultRecoveryRepository(uid) {
+    const [{ firestore, firebaseAuth }, { createFirebasePrivateVaultRecoveryRepository }] = await Promise.all([
+        import("./firebase-client.js"),
+        import("./mindspace-firestore-repository.js")
+    ]);
+    if (!firebaseAuth.currentUser || firebaseAuth.currentUser.uid !== uid ||
+        !firebaseAuth.currentUser.emailVerified) {
+        throw new Error("The verified account session changed.");
+    }
+    return createFirebasePrivateVaultRecoveryRepository({ firestore, uid });
 }
 
 async function closeMindspaceModal(dialog, returnValue) {
@@ -487,13 +505,17 @@ function isValidMindspace(mindspace) {
         (mindspace.private === undefined || typeof mindspace.private === "boolean") &&
         mindspace.privatePassword === undefined &&
         (mindspace.content === undefined || typeof mindspace.content === "string") &&
+        (mindspace.privateSyncPayload === undefined ||
+            isValidPrivateMindspaceEnvelope(mindspace.privateSyncPayload)) &&
         (mindspace.private
-            ? (mindspace.content === undefined && mindspace.privateContent &&
-                mindspace.privateContent.version === 3 &&
-                typeof mindspace.privateContent.iv === "string" &&
-                typeof mindspace.privateContent.ciphertext === "string" &&
-                typeof mindspace.privateContent.preview === "string")
-            : mindspace.privateContent === undefined));
+            ? (mindspace.content === undefined &&
+                ((mindspace.privateContent &&
+                    mindspace.privateContent.version === 3 &&
+                    typeof mindspace.privateContent.iv === "string" &&
+                    typeof mindspace.privateContent.ciphertext === "string" &&
+                    typeof mindspace.privateContent.preview === "string") ||
+                    (!mindspace.privateContent && isValidPrivateMindspaceEnvelope(mindspace.privateSyncPayload))))
+            : mindspace.privateContent === undefined && mindspace.privateSyncPayload === undefined));
 }
 
 function bytesToBase64(bytes) {
@@ -571,9 +593,16 @@ function sanitizeMindspaceContent(content) {
     return container.innerHTML;
 }
 
-async function saveMindspaces(mindspaces) {
+async function saveMindspaces(mindspaces, { skipPrivateSyncPayloadRefresh = false } = {}) {
     const expectedMindspaces = mindspaceSnapshotBaselines.get(mindspaces) || mindspaceRepository.getSnapshot();
+    const changedIds = new Set([
+        ...expectedMindspaces.map((mindspace) => mindspace.id),
+        ...mindspaces.map((mindspace) => mindspace.id)
+    ]);
     try {
+        if (!skipPrivateSyncPayloadRefresh) {
+            await refreshPrivateSyncPayloads(mindspaces, expectedMindspaces);
+        }
         await mindspaceRepository.replaceAll(mindspaces, { expectedMindspaces });
         requestWebsiteSync();
     } catch (error) {
@@ -583,6 +612,37 @@ async function saveMindspaces(mindspaces) {
             mindspaceEditStatus.textContent = error.message;
         }
         throw error;
+    } finally {
+        changedIds.forEach((id) => privateMetadataAccessKeys.delete(id));
+    }
+}
+
+async function refreshPrivateSyncPayloads(mindspaces, previousMindspaces) {
+    const previousById = new Map(previousMindspaces.map((mindspace) => [mindspace.id, mindspace]));
+    for (const mindspace of mindspaces) {
+        const previous = previousById.get(mindspace.id);
+        if (!mindspace.private || !previous?.private || !mindspace.privateContent) continue;
+
+        const contentChanged = JSON.stringify(mindspace.privateContent) !== JSON.stringify(previous.privateContent);
+        const metadataChanged = mindspace.name !== previous.name ||
+            mindspace.favorite !== previous.favorite ||
+            mindspace.favoriteIcon !== previous.favoriteIcon;
+        if (!contentChanged && !metadataChanged) continue;
+
+        const key = unlockedMindspaceKeys.get(mindspace.id) ||
+            privateMetadataAccessKeys.get(mindspace.id) ||
+            await getPrivateVaultKey();
+        if (!key) throw new Error("Authenticate with your device to sync private MindSpace changes.");
+        const content = contentChanged && mindspaceDocumentStates.has(mindspace.id)
+            ? getCurrentMindspaceContent(mindspace)
+            : await decryptVaultContent(mindspace.privateContent, key, mindspace.id);
+        mindspace.privateSyncPayload = await encryptPrivateMindspaceEnvelope({
+            id: mindspace.id,
+            name: mindspace.name,
+            favorite: mindspace.favorite,
+            favoriteIcon: mindspace.favoriteIcon,
+            content: sanitizeMindspaceContent(content)
+        }, key);
     }
 }
 
@@ -629,16 +689,32 @@ function prepareWebsiteSync(uid, generation) {
             }
             return createFirebaseVersionedMindspaceRepository({ firestore, uid });
         },
+        async createPrivateAccountRepository() {
+            const [{ firestore, firebaseAuth }, { createFirebasePrivateMindspaceRepository }] = await Promise.all([
+                import("./firebase-client.js"),
+                import("./mindspace-firestore-repository.js")
+            ]);
+            syncAuth = firebaseAuth;
+            if (!firebaseAuth.currentUser || firebaseAuth.currentUser.uid !== uid ||
+                !firebaseAuth.currentUser.emailVerified) {
+                throw new Error("The verified account session changed.");
+            }
+            return createFirebasePrivateMindspaceRepository({ firestore, uid });
+        },
         isSessionCurrent: () => activeAccountUid === uid && accountSessionGeneration === generation &&
             !sessionTransitionPending && (!syncAuth ||
                 Boolean(syncAuth.currentUser && syncAuth.currentUser.uid === uid && syncAuth.currentUser.emailVerified)),
-        shouldDeferPull: (id) => mindspaceId === id && document.body.classList.contains("document-open"),
+        shouldDeferPull: (id) => routeTransitionInProgress || mindspaceTransitionInProgress ||
+            (mindspaceId === id && document.body.classList.contains("document-open")),
         onResult(result) {
             const hadConflicts = websiteSyncConflicts.length > 0;
             websiteSyncConflicts = result.conflicts;
             accountSyncReview.hidden = !websiteSyncConflicts.some((conflict) =>
-                conflict.type === "edit" || conflict.type === "deletion");
-            if (result.conflicts.length) {
+                conflict.scope !== "private" &&
+                (conflict.type === "edit" || conflict.type === "deletion"));
+            if (result.conflicts.some((conflict) => conflict.scope === "private")) {
+                accountSyncStatus.textContent = "Conflicting private versions are preserved securely; review support is still in progress.";
+            } else if (result.conflicts.length) {
                 accountSyncStatus.textContent = "Some MindSpaces need attention before they can sync.";
             } else if (result.retryIds.length || result.deferredIds?.length) {
                 accountSyncStatus.textContent = "Some MindSpaces are waiting to sync.";
@@ -1925,10 +2001,12 @@ accountSyncReview.addEventListener("click", async () => {
                 if (result.status === "resolved") {
                     websiteSyncConflicts = websiteSyncConflicts.filter((item) => item.id !== conflict.id);
                     accountSyncReview.hidden = !websiteSyncConflicts.some((item) =>
-                        item.type === "edit" || item.type === "deletion");
-                    accountSyncStatus.textContent = websiteSyncConflicts.length
-                        ? "More MindSpaces need attention before they can sync."
-                        : "Your choice was saved.";
+                        item.scope !== "private" && (item.type === "edit" || item.type === "deletion"));
+                    accountSyncStatus.textContent = websiteSyncConflicts.some((item) => item.scope === "private")
+                        ? "Your choice was saved. Conflicting private versions are preserved securely; review support is still in progress."
+                        : websiteSyncConflicts.length
+                            ? "More MindSpaces need attention before they can sync."
+                            : "Your choice was saved.";
                     try {
                         if (mindspaceId === null && !renamingMindspaceId && !mindspaceEditMode) renderMindspaces();
                         renderRecentMindspaces();
@@ -2071,11 +2149,14 @@ async function authenticateForPrivateVault(prfSalt) {
 async function createPrivateVault() {
     const prfSalt = createPrfSalt();
     const authentication = await authenticateForPrivateVault(prfSalt);
-    const key = await createVaultKey();
-    const recoveryKey = createRecoveryKey();
-    const recoveryWrapper = await wrapVaultKeyWithRecoveryKey(key, recoveryKey);
-    let passkeyWrappers = [];
     try {
+        if (authentication.uid !== activeAccountUid) {
+            throw new Error("The verified account session changed.");
+        }
+        const key = await createVaultKey();
+        const recoveryKey = createRecoveryKey();
+        const recoveryWrapper = await wrapVaultKeyWithRecoveryKey(key, recoveryKey);
+        let passkeyWrappers = [];
         if (authentication.prfOutput) {
             passkeyWrappers = [await wrapVaultKeyWithPasskey(
                 key,
@@ -2084,27 +2165,34 @@ async function createPrivateVault() {
                 prfSalt
             )];
         }
+        const vault = {
+            version: 1,
+            accountUid: authentication.uid,
+            prfSalt,
+            passkeyWrappers,
+            recoveryWrapper
+        };
+        const setupConfirmed = await requestPrivateVaultDialog({
+            mode: "setup",
+            title: "Save your recovery key",
+            message: authentication.prfOutput
+                ? "Private MindSpaces use your passkey for device authentication. Keep this recovery key safe: it is the only way to unlock the vault if all usable passkeys are lost."
+                : "This authenticator did not provide WebAuthn PRF support. You can continue, but each private-space unlock will require both account sign-in and this recovery key.",
+            recoveryKey
+        });
+        if (!setupConfirmed) return null;
+        if (websiteSyncEnabled) {
+            const recoveryRepository = await createPrivateVaultRecoveryRepository(authentication.uid);
+            const result = await recoveryRepository.compareAndSet(null, vault);
+            if (result.status !== "saved") {
+                throw new Error("A private vault is already registered for this account. Restore it with its recovery key.");
+            }
+        }
+        privateVaultRepository.save(vault);
+        return { key, vault };
     } finally {
         authentication.prfOutput?.fill(0);
     }
-    const vault = {
-        version: 1,
-        accountUid: authentication.uid,
-        prfSalt,
-        passkeyWrappers,
-        recoveryWrapper
-    };
-    const setupConfirmed = await requestPrivateVaultDialog({
-        mode: "setup",
-        title: "Save your recovery key",
-        message: authentication.prfOutput
-            ? "Private MindSpaces use your passkey for device authentication. Keep this recovery key safe: it is the only way to unlock the vault if all usable passkeys are lost."
-            : "This authenticator did not provide WebAuthn PRF support. You can continue, but each private-space unlock will require both account sign-in and this recovery key.",
-        recoveryKey
-    });
-    if (!setupConfirmed) return null;
-    privateVaultRepository.save(vault);
-    return { key, vault };
 }
 
 async function requestVaultRecoveryKey(vault) {
@@ -2127,6 +2215,9 @@ async function unlockPrivateVault(vault) {
     if (!vault) throw new Error("No private vault is set up for this MindSpace.");
     const authentication = await authenticateForPrivateVault(vault.prfSalt);
     try {
+        if (authentication.uid !== activeAccountUid) {
+            throw new Error("The verified account session changed.");
+        }
         const wrapper = authentication.uid === vault.accountUid
             ? vault.passkeyWrappers.find((item) => item.credentialId === authentication.credentialId)
             : null;
@@ -2167,7 +2258,18 @@ async function unlockPrivateVault(vault) {
 
 async function getPrivateVaultKey(createIfMissing = false) {
     try {
-        const vault = privateVaultRepository.get();
+        let vault = privateVaultRepository.get();
+        if (!vault && websiteSyncEnabled) {
+            const recoveryRepository = await createPrivateVaultRecoveryRepository(activeAccountUid);
+            const recoveryRecord = await recoveryRepository.get();
+            if (recoveryRecord) {
+                vault = createPrivateVaultFromRecoveryRecord(recoveryRecord, activeAccountUid);
+                const recoveredVault = await unlockPrivateVault(vault);
+                if (!recoveredVault) return null;
+                privateVaultRepository.save(vault);
+                return recoveredVault.key;
+            }
+        }
         if (!vault && !createIfMissing) {
             throw new Error("The private vault data is missing. This MindSpace cannot be unlocked safely.");
         }
@@ -2195,6 +2297,15 @@ async function replacePrivateVaultRecoveryKey() {
 
         const key = await getPrivateVaultKey();
         if (!key) return;
+        const recoveryRepository = websiteSyncEnabled
+            ? await createPrivateVaultRecoveryRepository(activeAccountUid)
+            : null;
+        const currentRecoveryRecord = recoveryRepository
+            ? await recoveryRepository.get()
+            : null;
+        if (currentRecoveryRecord && currentRecoveryRecord.prfSalt !== vault.prfSalt) {
+            throw new Error("The private vault changed on another device. Reload before replacing its recovery key.");
+        }
         const recoveryKey = createRecoveryKey();
         const recoveryWrapper = await wrapVaultKeyWithRecoveryKey(key, recoveryKey);
         const confirmed = await requestPrivateVaultDialog({
@@ -2205,6 +2316,15 @@ async function replacePrivateVaultRecoveryKey() {
         });
         if (!confirmed) return;
 
+        if (recoveryRepository) {
+            const result = await recoveryRepository.compareAndSet(
+                currentRecoveryRecord ? currentRecoveryRecord.revision : null,
+                { ...vault, recoveryWrapper }
+            );
+            if (result.status !== "saved") {
+                throw new Error("The private vault changed on another device. No recovery key was replaced; reload and try again.");
+            }
+        }
         vault.recoveryWrapper = recoveryWrapper;
         privateVaultRepository.save(vault);
         accountSyncStatus.textContent = "Recovery key replaced. Store the new key safely.";
@@ -2216,11 +2336,51 @@ async function replacePrivateVaultRecoveryKey() {
     }
 }
 
-async function promptToUnlockMindspace(mindspace) {
+async function promptToUnlockMindspace(mindspace, { persistHydration = true } = {}) {
     try {
         const key = await getPrivateVaultKey();
         if (!key) return null;
-        return { key, content: await decryptVaultContent(mindspace.privateContent, key, mindspace.id) };
+        const unlocked = mindspace.privateSyncPayload
+            ? await decryptPrivateMindspaceEnvelope(mindspace.privateSyncPayload, key, mindspace.id)
+            : null;
+        const content = unlocked
+            ? unlocked.content
+            : await decryptVaultContent(mindspace.privateContent, key, mindspace.id);
+        const mindspaces = getMindspaces();
+        const storedMindspace = mindspaces.find((item) => item.id === mindspace.id);
+        if (!storedMindspace || !storedMindspace.private ||
+            JSON.stringify(storedMindspace.privateSyncPayload) !== JSON.stringify(mindspace.privateSyncPayload)) {
+            throw new Error("This private MindSpace changed while it was being unlocked. Please try again.");
+        }
+
+        const needsLocalHydration = !storedMindspace.privateContent ||
+            !storedMindspace.privateSyncPayload ||
+            (unlocked && (storedMindspace.name !== unlocked.name ||
+                storedMindspace.favorite !== unlocked.favorite ||
+                storedMindspace.favoriteIcon !== unlocked.favoriteIcon));
+        if (unlocked) {
+            storedMindspace.name = unlocked.name;
+            storedMindspace.favorite = unlocked.favorite;
+            if (unlocked.favoriteIcon === undefined) delete storedMindspace.favoriteIcon;
+            else storedMindspace.favoriteIcon = unlocked.favoriteIcon;
+            storedMindspace.privateSyncPayload = mindspace.privateSyncPayload;
+        } else {
+            storedMindspace.privateSyncPayload = await encryptPrivateMindspaceEnvelope({
+                id: storedMindspace.id,
+                name: storedMindspace.name,
+                favorite: storedMindspace.favorite,
+                favoriteIcon: storedMindspace.favoriteIcon,
+                content: sanitizeMindspaceContent(content)
+            }, key);
+        }
+        if (needsLocalHydration || !unlocked) {
+            storedMindspace.privateContent = await encryptPrivateVaultMindspaceContent(content, key, mindspace.id);
+            if (persistHydration) {
+                await saveMindspaces(mindspaces, { skipPrivateSyncPayloadRefresh: true });
+            }
+        }
+        Object.assign(mindspace, storedMindspace);
+        return { key, content };
     } catch (error) {
         console.error("Could not unlock the private MindSpace.", error);
         accountSyncStatus.textContent = error instanceof Error
@@ -2244,7 +2404,7 @@ async function setMindspacePrivate(mindspace) {
         if (documentState && existingKey) {
             content = getCurrentMindspaceContent(mindspace);
         } else {
-            const unlocked = await promptToUnlockMindspace(mindspace);
+            const unlocked = await promptToUnlockMindspace(mindspace, { persistHydration: false });
             if (!unlocked) return false;
             content = unlocked.content;
         }
@@ -2252,6 +2412,7 @@ async function setMindspacePrivate(mindspace) {
         mindspace.private = false;
         mindspace.content = content;
         delete mindspace.privateContent;
+        delete mindspace.privateSyncPayload;
         clearMindspaceIdleTimer();
         unlockedMindspaceKeys.delete(mindspace.id);
         return true;
@@ -2261,8 +2422,16 @@ async function setMindspacePrivate(mindspace) {
     if (!key) return false;
     const content = getCurrentMindspaceContent(mindspace);
     const privateContent = await encryptPrivateVaultMindspaceContent(content, key, mindspace.id);
+    const privateSyncPayload = await encryptPrivateMindspaceEnvelope({
+        id: mindspace.id,
+        name: mindspace.name,
+        favorite: mindspace.favorite,
+        favoriteIcon: mindspace.favoriteIcon,
+        content
+    }, key);
     mindspace.private = true;
     mindspace.privateContent = privateContent;
+    mindspace.privateSyncPayload = privateSyncPayload;
     delete mindspace.content;
     if (mindspaceDocumentStates.has(mindspace.id)) {
         unlockedMindspaceKeys.set(mindspace.id, key);
@@ -2273,7 +2442,10 @@ async function setMindspacePrivate(mindspace) {
 async function verifyMindspaceAccess(mindspace) {
     if (!mindspace.private) return true;
 
-    return (await promptToUnlockMindspace(mindspace)) !== null;
+    const unlocked = await promptToUnlockMindspace(mindspace);
+    if (!unlocked) return false;
+    privateMetadataAccessKeys.set(mindspace.id, unlocked.key);
+    return true;
 }
 
 async function persistMindspaceDocument(mindspaceId, state) {
@@ -2291,12 +2463,19 @@ async function persistMindspaceDocument(mindspaceId, state) {
             throw new Error("This private MindSpace format is not supported.");
         }
         mindspace.privateContent = await encryptPrivateVaultMindspaceContent(content, key, mindspace.id);
+        mindspace.privateSyncPayload = await encryptPrivateMindspaceEnvelope({
+            id: mindspace.id,
+            name: mindspace.name,
+            favorite: mindspace.favorite,
+            favoriteIcon: mindspace.favoriteIcon,
+            content
+        }, key);
         delete mindspace.content;
     } else {
         mindspace.content = content;
     }
 
-    await saveMindspaces(mindspaces);
+    await saveMindspaces(mindspaces, { skipPrivateSyncPayloadRefresh: true });
 }
 
 function enqueueMindspaceDocumentSave(mindspaceId, state) {
@@ -2518,7 +2697,7 @@ function showLockedMindspaceDocument(mindspace) {
     encryptedText.className = "document-editor encrypted-preview";
     encryptedText.setAttribute("role", "note");
     encryptedText.setAttribute("aria-label", "Encrypted MindSpace text");
-    encryptedText.innerHTML = sanitizeMindspaceContent(mindspace.privateContent.preview);
+    encryptedText.innerHTML = sanitizeMindspaceContent(mindspace.privateContent?.preview || "");
 
     document.body.classList.add("document-open");
     main.classList.add("document-view");
@@ -2978,6 +3157,7 @@ mindspaceEditMenu.addEventListener("click", (event) => {
 });
 
 function cancelInlineRename() {
+    if (renamingMindspaceId) privateMetadataAccessKeys.delete(renamingMindspaceId);
     renamingMindspaceId = null;
     renamingLink = null;
     renderMindspaces();
@@ -3010,6 +3190,7 @@ function startInlineRename(link, mindspace) {
             const newName = input.value.trim();
             if (selectedMindspace && newName) selectedMindspace.name = newName;
             if (selectedMindspace) await saveMindspaces(mindspaces);
+            if (!newName && selectedMindspace) privateMetadataAccessKeys.delete(selectedMindspace.id);
 
             renamingMindspaceId = null;
             renamingLink = null;
@@ -3029,14 +3210,22 @@ function getOpenedMindspace() {
 }
 
 async function handleOpenedMindspaceEdit(mode) {
-    const mindspaces = getMindspaces();
-    const mindspace = mindspaces.find((item) => item.id === mindspaceId);
+    let mindspaces = getMindspaces();
+    let mindspace = mindspaces.find((item) => item.id === mindspaceId);
     if (!mindspace) return;
 
     await flushMindspaceDocumentSave(mindspace.id);
-    if ((mode === "delete" || mode === "rename") && !(await verifyMindspaceAccess(mindspace))) {
-        setMindspaceEditMode(null);
-        return;
+    if ((mode === "delete" || mode === "rename") && mindspace.private) {
+        if (!(await verifyMindspaceAccess(mindspace))) {
+            setMindspaceEditMode(null);
+            return;
+        }
+        mindspaces = getMindspaces();
+        mindspace = mindspaces.find((item) => item.id === mindspaceId);
+        if (!mindspace) {
+            setMindspaceEditMode(null);
+            return;
+        }
     }
 
     if (mode === "favorite") {
@@ -3058,6 +3247,7 @@ async function handleOpenedMindspaceEdit(mode) {
         else clearMindspaceIdleTimer();
     } else if (mode === "delete") {
         if (!(await confirmMindspaceDeletion())) {
+            privateMetadataAccessKeys.delete(mindspace.id);
             setMindspaceEditMode(null);
             return;
         }
@@ -3073,7 +3263,10 @@ async function handleOpenedMindspaceEdit(mode) {
 
 function startOpenedMindspaceRename(mindspace) {
     const title = main.querySelector(".document-title");
-    if (!title) return;
+    if (!title) {
+        privateMetadataAccessKeys.delete(mindspace.id);
+        return;
+    }
 
     const input = document.createElement("input");
     input.type = "text";
@@ -3110,6 +3303,7 @@ function startOpenedMindspaceRename(mindspace) {
             }
         } else if (event.key === "Escape") {
             event.preventDefault();
+            privateMetadataAccessKeys.delete(mindspace.id);
             setMindspaceEditMode(null);
             const restoredTitle = document.createElement("h1");
             restoredTitle.className = "document-title";
@@ -3165,6 +3359,7 @@ favoriteIconOptions.addEventListener("click", async (event) => {
 });
 
 favoriteIconDialog.addEventListener("close", () => {
+    if (favoriteIconMindspaceId) privateMetadataAccessKeys.delete(favoriteIconMindspaceId);
     const card = Array.from(main.querySelectorAll(".mindspace-card")).find((item) =>
         item.querySelector(".mindspace").dataset.mindspaceId === favoriteIconMindspaceId
     );
@@ -3173,13 +3368,17 @@ favoriteIconDialog.addEventListener("close", () => {
 });
 
 async function applyMindspaceCardAction(action, mindspaceId, link) {
-    const mindspaces = getMindspaces();
-    const mindspace = mindspaces.find((item) => item.id === mindspaceId);
+    let mindspaces = getMindspaces();
+    let mindspace = mindspaces.find((item) => item.id === mindspaceId);
     if (!mindspace) return;
 
     await flushMindspaceDocumentSave(mindspace.id);
-    if ((action === "rename" || action === "delete") &&
-        !(await verifyMindspaceAccess(mindspace))) return;
+    if (mindspace.private && ["favorite", "change-icon", "rename", "delete"].includes(action)) {
+        if (!(await verifyMindspaceAccess(mindspace))) return;
+        mindspaces = getMindspaces();
+        mindspace = mindspaces.find((item) => item.id === mindspaceId);
+        if (!mindspace) return;
+    }
 
     if (action === "favorite") {
         mindspace.favorite = !mindspace.favorite;
@@ -3192,7 +3391,10 @@ async function applyMindspaceCardAction(action, mindspaceId, link) {
         startInlineRename(link, mindspace);
         return;
     } else if (action === "delete") {
-        if (!(await confirmMindspaceDeletion())) return;
+        if (!(await confirmMindspaceDeletion())) {
+            privateMetadataAccessKeys.delete(mindspace.id);
+            return;
+        }
         mindspaces.splice(mindspaces.indexOf(mindspace), 1);
         removeMindspaceIdFromRecentIds(mindspace.id);
     } else {
@@ -3299,8 +3501,8 @@ main.addEventListener("click", async (event) => {
     const link = event.target.closest(".mindspace");
     if (!link) return;
 
-    const mindspaces = getMindspaces();
-    const selectedMindspace = mindspaces.find((mindspace) => mindspace.id === link.dataset.mindspaceId);
+    let mindspaces = getMindspaces();
+    let selectedMindspace = mindspaces.find((mindspace) => mindspace.id === link.dataset.mindspaceId);
     if (!selectedMindspace) return;
 
     if (!mindspaceEditMode) {
@@ -3309,8 +3511,13 @@ main.addEventListener("click", async (event) => {
         return;
     }
     event.preventDefault();
-    if ((mindspaceEditMode === "rename" || mindspaceEditMode === "delete") &&
-        !(await verifyMindspaceAccess(selectedMindspace))) return;
+    if (selectedMindspace.private &&
+        ["favorite", "rename", "delete"].includes(mindspaceEditMode)) {
+        if (!(await verifyMindspaceAccess(selectedMindspace))) return;
+        mindspaces = getMindspaces();
+        selectedMindspace = mindspaces.find((mindspace) => mindspace.id === link.dataset.mindspaceId);
+        if (!selectedMindspace) return;
+    }
     await flushMindspaceDocumentSave(selectedMindspace.id);
 
     if (mindspaceEditMode === "favorite") {
@@ -3321,7 +3528,10 @@ main.addEventListener("click", async (event) => {
         startInlineRename(link, selectedMindspace);
         return;
     } else if (mindspaceEditMode === "delete") {
-        if (!(await confirmMindspaceDeletion())) return;
+        if (!(await confirmMindspaceDeletion())) {
+            privateMetadataAccessKeys.delete(selectedMindspace.id);
+            return;
+        }
         mindspaces.splice(mindspaces.indexOf(selectedMindspace), 1);
         removeMindspaceIdFromRecentIds(selectedMindspace.id);
     }

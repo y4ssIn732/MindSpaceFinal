@@ -1,9 +1,11 @@
 import { createMindspaceSync } from "./mindspace-sync.js";
+import { createPrivateMindspaceSync } from "./mindspace-private-sync.js";
 
 export function createWebsiteSync({
     enabled,
     localRepository,
     createAccountRepository,
+    createPrivateAccountRepository = null,
     isSessionCurrent,
     shouldDeferPull,
     onResult,
@@ -13,8 +15,11 @@ export function createWebsiteSync({
     let pending = false;
     let running = null;
     let sync = null;
+    let privateSync = null;
     let accountRepository = null;
-    let stopWatching = null;
+    let privateAccountRepository = null;
+    const stopWatchers = new Set();
+    const watchedRepositories = new Set();
 
     function assertActive() {
         if (stopped || !isSessionCurrent()) throw new Error("The MindSpace account session changed.");
@@ -28,15 +33,22 @@ export function createWebsiteSync({
     }
 
     function watchAccountChanges() {
-        if (stopWatching || !accountRepository || typeof accountRepository.watchChanges !== "function") return;
-        stopWatching = accountRepository.watchChanges(
-            () => { request().catch(onError); },
-            (error) => {
-                stopWatching?.();
-                stopWatching = null;
-                if (!stopped && isSessionCurrent()) onError(error);
-            }
-        );
+        for (const repository of [accountRepository, privateAccountRepository]) {
+            if (!repository || watchedRepositories.has(repository) ||
+                typeof repository.watchChanges !== "function") continue;
+            let stop = null;
+            stop = repository.watchChanges(
+                () => { request().catch(onError); },
+                (error) => {
+                    stopWatchers.delete(stop);
+                    watchedRepositories.delete(repository);
+                    stop();
+                    if (!stopped && isSessionCurrent()) onError(error);
+                }
+            );
+            watchedRepositories.add(repository);
+            stopWatchers.add(stop);
+        }
     }
 
     async function drain() {
@@ -54,9 +66,34 @@ export function createWebsiteSync({
                             shouldDeferPull
                         });
                     }
+                    if (createPrivateAccountRepository && !privateSync) {
+                        privateAccountRepository = await createPrivateAccountRepository();
+                        assertActive();
+                        privateSync = createPrivateMindspaceSync({
+                            localRepository,
+                            accountRepository: privateAccountRepository,
+                            assertActive,
+                            shouldDeferPull
+                        });
+                    }
                     watchAccountChanges();
-                    const result = await sync.synchronize();
+                    const publicResult = await sync.synchronize();
+                    const privateResult = privateSync
+                        ? await privateSync.synchronize()
+                        : { conflicts: [], retryIds: [] };
                     assertActive();
+                    const result = {
+                        conflicts: [...publicResult.conflicts, ...privateResult.conflicts],
+                        retryIds: [...new Set([...publicResult.retryIds, ...privateResult.retryIds])],
+                        ...(publicResult.deferredIds?.length || privateResult.deferredIds?.length
+                            ? {
+                                deferredIds: [...new Set([
+                                    ...(publicResult.deferredIds || []),
+                                    ...(privateResult.deferredIds || [])
+                                ])]
+                            }
+                            : {})
+                    };
                     onResult(result);
                 } catch (error) {
                     if (!stopped && isSessionCurrent()) onError(error);
@@ -72,18 +109,23 @@ export function createWebsiteSync({
         async inspectConflict(conflict) {
             assertActive();
             if (!enabled || !sync) throw new Error("MindSpace synchronization is not available.");
-            return sync.inspectConflict(conflict);
+            return conflict.scope === "private" && privateSync
+                ? privateSync.inspectConflict(conflict)
+                : sync.inspectConflict(conflict);
         },
         async resolveConflict(conflict, resolution, versions) {
             assertActive();
             if (!enabled || !sync) throw new Error("MindSpace synchronization is not available.");
-            return sync.resolveConflict(conflict, resolution, versions);
+            return conflict.scope === "private" && privateSync
+                ? privateSync.resolveConflict(conflict, resolution, versions)
+                : sync.resolveConflict(conflict, resolution, versions);
         },
         stop() {
             stopped = true;
             pending = false;
-            stopWatching?.();
-            stopWatching = null;
+            stopWatchers.forEach((stop) => stop());
+            stopWatchers.clear();
+            watchedRepositories.clear();
         }
     };
 }

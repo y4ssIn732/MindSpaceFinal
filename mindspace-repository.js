@@ -1,4 +1,5 @@
 import { copyPublicMindspace } from "./mindspace-public.js";
+import { isValidPrivateMindspaceEnvelope } from "./private-vault.js";
 
 const mindspacesStorageKey = "mindspaces";
 
@@ -46,6 +47,30 @@ function validateSyncBase(syncBase) {
     }
 }
 
+function validatePrivateSyncBase(syncBase) {
+    if (!Array.isArray(syncBase)) throw new TypeError("The private sync base must be an array.");
+    const ids = new Set();
+    for (const entry of syncBase) {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry) ||
+            Object.keys(entry).sort().join(",") !== "id,payload,revision" ||
+            typeof entry.id !== "string" || !entry.id || entry.id.includes("/") ||
+            typeof entry.revision !== "string" || !entry.revision ||
+            (entry.payload !== null && !isValidPrivateMindspaceEnvelope(entry.payload)) ||
+            ids.has(entry.id)) {
+            throw new TypeError("The private sync base must contain unique encrypted version records.");
+        }
+        ids.add(entry.id);
+    }
+}
+
+function validateIdList(ids, description) {
+    if (!Array.isArray(ids) ||
+        ids.some((id) => typeof id !== "string" || !id || id.includes("/")) ||
+        new Set(ids).size !== ids.length) {
+        throw new TypeError(`The ${description} state is invalid.`);
+    }
+}
+
 function validateSyncConflicts(conflicts) {
     if (!Array.isArray(conflicts)) throw new TypeError("The stored sync conflicts are invalid.");
     const ids = new Set();
@@ -68,6 +93,42 @@ function validateSyncConflicts(conflicts) {
     }
 }
 
+function validatePrivateSyncConflicts(conflicts) {
+    if (!Array.isArray(conflicts)) {
+        throw new TypeError("The stored private sync conflicts are invalid.");
+    }
+    const ids = new Set();
+    for (const conflict of conflicts) {
+        if (!conflict || typeof conflict !== "object" || Array.isArray(conflict) ||
+            Object.keys(conflict).sort().join(",") !== "account,base,id,local,type" ||
+            typeof conflict.id !== "string" || !conflict.id || conflict.id.includes("/") ||
+            !["edit", "deletion", "account-missing"].includes(conflict.type) ||
+            ids.has(conflict.id)) {
+            throw new TypeError("The stored private sync conflicts are invalid.");
+        }
+        ids.add(conflict.id);
+        if (conflict.base !== null) {
+            validatePrivateSyncBase([conflict.base]);
+            if (conflict.base.id !== conflict.id) {
+                throw new TypeError("The stored private sync conflict base ID is invalid.");
+            }
+        }
+        if (conflict.account !== null) {
+            validatePrivateSyncBase([conflict.account]);
+            if (conflict.account.id !== conflict.id) {
+                throw new TypeError("The stored private sync conflict account ID is invalid.");
+            }
+        }
+        if (conflict.local !== null) {
+            validatePrivateSyncBase([{
+                id: conflict.id,
+                revision: "local",
+                payload: conflict.local
+            }]);
+        }
+    }
+}
+
 export class LocalMindspacesChangedError extends Error {
     constructor() {
         super("MindSpaces changed in another tab. Preserve any unsaved text and reload before trying again.");
@@ -77,7 +138,7 @@ export class LocalMindspacesChangedError extends Error {
 
 export class SyncedMindspacePrivacyError extends Error {
     constructor() {
-        super("A synced or pending MindSpace cannot be made private until private sync is available.");
+        super("A MindSpace cannot change its privacy while a sync record exists.");
         this.name = "SyncedMindspacePrivacyError";
     }
 }
@@ -121,6 +182,7 @@ export function createLocalMindspaceRepository(storage, { locks = null, preserve
         }
         validateMindspaceCollection(stored.mindspaces);
         validateSyncBase(stored.syncBase);
+        if (stored.privateSyncBase !== undefined) validatePrivateSyncBase(stored.privateSyncBase);
         if (stored.syncPending !== undefined &&
             (!Array.isArray(stored.syncPending) ||
                 stored.syncPending.some((id) => typeof id !== "string" || !id || id.includes("/")) ||
@@ -128,11 +190,22 @@ export function createLocalMindspaceRepository(storage, { locks = null, preserve
             throw new TypeError("The stored pending sync state is invalid.");
         }
         if (stored.syncConflicts !== undefined) validateSyncConflicts(stored.syncConflicts);
+        if (stored.privateSyncPending !== undefined) {
+            validateIdList(stored.privateSyncPending, "private pending sync");
+        }
+        if (stored.privateSyncConflicts !== undefined) {
+            validatePrivateSyncConflicts(stored.privateSyncConflicts);
+        }
         return {
             mindspaces: stored.mindspaces,
             syncBase: stored.syncBase,
+            ...(stored.privateSyncBase?.length ? { privateSyncBase: stored.privateSyncBase } : {}),
             ...(stored.syncPending?.length ? { syncPending: stored.syncPending } : {}),
-            ...(stored.syncConflicts?.length ? { syncConflicts: stored.syncConflicts } : {})
+            ...(stored.syncConflicts?.length ? { syncConflicts: stored.syncConflicts } : {}),
+            ...(stored.privateSyncPending?.length
+                ? { privateSyncPending: stored.privateSyncPending } : {}),
+            ...(stored.privateSyncConflicts?.length
+                ? { privateSyncConflicts: stored.privateSyncConflicts } : {})
         };
     }
 
@@ -141,11 +214,23 @@ export function createLocalMindspaceRepository(storage, { locks = null, preserve
         const current = readStoredState();
         const protectedIds = new Set([
             ...(current.syncBase || []).map((entry) => entry.id),
+            ...(current.privateSyncBase || []).map((entry) => entry.id),
             ...(current.syncPending || []),
-            ...(current.syncConflicts || []).map((entry) => entry.id)
+            ...(current.privateSyncPending || []),
+            ...(current.syncConflicts || []).map((entry) => entry.id),
+            ...(current.privateSyncConflicts || []).map((entry) => entry.id)
+        ]);
+        const privateProtectedIds = new Set([
+            ...(current.privateSyncBase || []).map((entry) => entry.id),
+            ...(current.privateSyncPending || []),
+            ...(current.privateSyncConflicts || []).map((entry) => entry.id)
         ]);
         if (state.mindspaces.some((item) => item.private === true && protectedIds.has(item.id) &&
             !current.mindspaces.some((previous) => previous.id === item.id && previous.private === true))) {
+            throw new SyncedMindspacePrivacyError();
+        }
+        if (state.mindspaces.some((item) => item.private !== true && privateProtectedIds.has(item.id) &&
+            current.mindspaces.some((previous) => previous.id === item.id && previous.private === true))) {
             throw new SyncedMindspacePrivacyError();
         }
         if (state.syncPending !== undefined &&
@@ -155,8 +240,17 @@ export function createLocalMindspaceRepository(storage, { locks = null, preserve
             throw new TypeError("The pending sync state is invalid.");
         }
         if (state.syncConflicts !== undefined) validateSyncConflicts(state.syncConflicts);
+        if (state.privateSyncBase !== undefined) validatePrivateSyncBase(state.privateSyncBase);
+        if (state.privateSyncPending !== undefined) {
+            validateIdList(state.privateSyncPending, "private pending sync");
+        }
+        if (state.privateSyncConflicts !== undefined) {
+            validatePrivateSyncConflicts(state.privateSyncConflicts);
+        }
         if (state.syncBase === null) {
-            if (state.syncPending?.length || state.syncConflicts?.length) {
+            if (state.syncPending?.length || state.syncConflicts?.length ||
+                state.privateSyncBase?.length || state.privateSyncPending?.length ||
+                state.privateSyncConflicts?.length) {
                 throw new TypeError("Pending sync requires a sync base.");
             }
             storage.setItem(mindspacesStorageKey, JSON.stringify(state.mindspaces));
@@ -166,8 +260,13 @@ export function createLocalMindspaceRepository(storage, { locks = null, preserve
                 version: 1,
                 mindspaces: state.mindspaces,
                 syncBase: state.syncBase,
+                ...(state.privateSyncBase?.length ? { privateSyncBase: state.privateSyncBase } : {}),
                 ...(state.syncPending?.length ? { syncPending: state.syncPending } : {}),
-                ...(state.syncConflicts?.length ? { syncConflicts: state.syncConflicts } : {})
+                ...(state.syncConflicts?.length ? { syncConflicts: state.syncConflicts } : {}),
+                ...(state.privateSyncPending?.length
+                    ? { privateSyncPending: state.privateSyncPending } : {}),
+                ...(state.privateSyncConflicts?.length
+                    ? { privateSyncConflicts: state.privateSyncConflicts } : {})
             }));
         }
         const previous = mindspaces.find((item) => item.id === preserveId) || null;

@@ -23,11 +23,24 @@ import {
 } from "firebase/firestore";
 import {
     createFirebaseMindspaceRepository,
+    createFirebasePrivateMindspaceRepository,
+    createFirebasePrivateVaultRecoveryRepository,
     createFirebaseVersionedMindspaceRepository
 } from "./mindspace-firestore-repository.js";
 import { createLocalMindspaceRepository } from "./mindspace-repository.js";
 import { createMindspaceSync } from "./mindspace-sync.js";
 import { createWebsiteSync } from "./website-sync.js";
+import {
+    createPrivateVaultFromRecoveryRecord,
+    createPrfSalt,
+    createRecoveryKey,
+    createVaultKey,
+    decryptVaultContent,
+    encryptPrivateMindspaceEnvelope,
+    encryptVaultContent,
+    unwrapVaultKeyWithRecoveryKey,
+    wrapVaultKeyWithRecoveryKey
+} from "./private-vault.js";
 
 const projectId = "demo-mindspace";
 const rules = await readFile(new URL("./firestore.rules", import.meta.url), "utf8");
@@ -457,6 +470,148 @@ test("versioned writes reject private, mismatched and malformed input", async ()
     assert.equal(await repository.get("safe"), null);
 });
 
+test("private sync rules permit only owner-scoped encrypted version records", async () => {
+    const owner = authenticatedDatabase("alice");
+    const other = authenticatedDatabase("bob");
+    const unverified = authenticatedDatabase("alice", false);
+    const path = "users/alice/privateMindspaceSync/private";
+    const reference = doc(owner, path);
+    const record = {
+        revision: "00000000-0000-4000-8000-000000000001",
+        payload: {
+            version: 1,
+            iv: "AAAAAAAAAAAAAAAA",
+            ciphertext: "A".repeat(24)
+        }
+    };
+
+    await assertSucceeds(setDoc(reference, record));
+    await assertSucceeds(getDoc(reference));
+    await assertFails(getDoc(doc(other, path)));
+    await assertFails(getDocs(collection(other, "users/alice/privateMindspaceSync")));
+    await assertFails(setDoc(doc(other, path), record));
+    await assertFails(getDoc(doc(unverified, path)));
+    await assertFails(setDoc(doc(owner, "users/alice/privateMindspaceSync/plaintext"), {
+        ...record,
+        name: "Must not be stored in plaintext"
+    }));
+    await assertFails(setDoc(doc(owner, "users/alice/privateMindspaceSync/invalid-payload"), {
+        ...record,
+        payload: { ...record.payload, name: "Plaintext is forbidden" }
+    }));
+    await assertFails(setDoc(doc(owner, "users/alice/privateMindspaceSync/tombstone-create"), {
+        ...record,
+        payload: null
+    }));
+    await assertSucceeds(setDoc(reference, {
+        ...record,
+        revision: "00000000-0000-4000-8000-000000000002",
+        payload: null
+    }));
+    await assertFails(deleteDoc(reference));
+});
+
+test("private sync repository performs revision-checked encrypted writes", async () => {
+    const database = authenticatedDatabase("alice");
+    const repository = createFirebasePrivateMindspaceRepository({ firestore: database, uid: "alice" });
+    const payload = {
+        version: 1,
+        iv: "AAAAAAAAAAAAAAAA",
+        ciphertext: "A".repeat(24)
+    };
+    const created = await repository.compareAndSet("private", null, payload);
+    const changed = await repository.compareAndSet("private", created.account.revision, {
+        ...payload,
+        iv: "BBBBBBBBBBBBBBBB"
+    });
+
+    assert.equal(created.status, "saved");
+    assert.notEqual(created.account.revision, changed.account.revision);
+    assert.deepEqual(await repository.get("private"), changed.account);
+    assert.deepEqual(await repository.list(), [changed.account]);
+    assert.deepEqual(await repository.compareAndSet("private", created.account.revision, payload), {
+        status: "account-changed",
+        account: changed.account
+    });
+    const stored = await getDoc(doc(database, "users/alice/privateMindspaceSync/private"));
+    assert.deepEqual(Object.keys(stored.data()).sort(), ["payload", "revision"]);
+});
+
+test("private vault recovery is owner-only and stores only the wrapped vault key", async () => {
+    const owner = authenticatedDatabase("alice");
+    const other = authenticatedDatabase("bob");
+    const unverified = authenticatedDatabase("alice", false);
+    const path = "users/alice/privateVaults/main";
+    const reference = doc(owner, path);
+    const record = {
+        version: 1,
+        revision: "00000000-0000-4000-8000-000000000001",
+        prfSalt: "A".repeat(43),
+        recoveryWrapper: {
+            version: 1,
+            salt: "B".repeat(43),
+            iv: "C".repeat(16),
+            ciphertext: "D".repeat(64)
+        }
+    };
+
+    await assertSucceeds(setDoc(reference, record));
+    await assertSucceeds(getDoc(reference));
+    await assertFails(getDoc(doc(other, path)));
+    await assertFails(getDoc(doc(unverified, path)));
+    await assertFails(getDocs(collection(owner, "users/alice/privateVaults")));
+    await assertFails(setDoc(doc(owner, "users/alice/privateVaults/extra"), record));
+    await assertFails(setDoc(doc(owner, "users/alice/privateVaults/plaintext"), {
+        ...record,
+        recoveryKey: "must-not-be-stored"
+    }));
+    await assertFails(updateDoc(reference, { revision: record.revision }));
+    await assertFails(deleteDoc(reference));
+});
+
+test("a second device restores the same vault key from its recovery wrapper", async () => {
+    const database = authenticatedDatabase("alice");
+    const firstDevice = createFirebasePrivateVaultRecoveryRepository({ firestore: database, uid: "alice" });
+    const secondDevice = createFirebasePrivateVaultRecoveryRepository({ firestore: database, uid: "alice" });
+    const key = await createVaultKey();
+    const recoveryKey = createRecoveryKey();
+    const vault = {
+        version: 1,
+        accountUid: "alice",
+        prfSalt: createPrfSalt(),
+        passkeyWrappers: [],
+        recoveryWrapper: await wrapVaultKeyWithRecoveryKey(key, recoveryKey)
+    };
+    const saved = await firstDevice.compareAndSet(null, vault);
+    const fetched = await secondDevice.get();
+    const restoredVault = createPrivateVaultFromRecoveryRecord(fetched, "alice");
+    const restoredKey = await unwrapVaultKeyWithRecoveryKey(restoredVault.recoveryWrapper, recoveryKey);
+    const encryptedContent = await encryptVaultContent("cross-device recovery", key, "private-space");
+    const newRecoveryWrapper = await wrapVaultKeyWithRecoveryKey(key, createRecoveryKey());
+    const rotated = await firstDevice.compareAndSet(
+        saved.account.revision,
+        { ...vault, recoveryWrapper: newRecoveryWrapper }
+    );
+    const stored = await getDoc(doc(database, "users/alice/privateVaults/main"));
+
+    assert.equal(saved.status, "saved");
+    assert.equal(
+        await decryptVaultContent(encryptedContent, restoredKey, "private-space"),
+        "cross-device recovery"
+    );
+    assert.deepEqual(Object.keys(stored.data()).sort(), [
+        "prfSalt", "recoveryWrapper", "revision", "version"
+    ]);
+    assert.equal(rotated.status, "saved");
+    assert.equal(stored.data().recoveryWrapper.ciphertext, newRecoveryWrapper.ciphertext);
+    assert.equal(JSON.stringify(stored.data()).includes(recoveryKey), false);
+    assert.deepEqual(await firstDevice.compareAndSet(null, vault), {
+        status: "account-changed",
+        account: await secondDevice.get()
+    });
+    await assert.rejects(firstDevice.compareAndSet(rotated.account.revision, null), TypeError);
+});
+
 test("reconciles isolated local devices through Firestore and preserves offline conflicts", async () => {
     const firstDatabase = authenticatedDatabase("alice");
     const secondDatabase = authenticatedDatabase("alice");
@@ -537,6 +692,68 @@ test("website sync controller connects isolated local data to versioned Firestor
     assert.ok(results.length >= 2);
     results.forEach((result) => assert.deepEqual(result, { conflicts: [], retryIds: [] }));
     controller.stop();
+});
+
+test("website sync controller transfers private records only as encrypted envelopes", async () => {
+    const firstDatabase = authenticatedDatabase("alice");
+    const secondDatabase = authenticatedDatabase("alice");
+    const locks = { request: async (_name, _options, callback) => callback({}) };
+    async function device(database) {
+        const values = new Map();
+        const storage = {
+            getItem: (key) => values.get(key) ?? null,
+            setItem: (key, value) => values.set(key, value)
+        };
+        const local = createLocalMindspaceRepository(storage, { locks });
+        await local.initialize();
+        const controller = createWebsiteSync({
+            enabled: true,
+            localRepository: local,
+            createAccountRepository: async () =>
+                createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" }),
+            createPrivateAccountRepository: async () =>
+                createFirebasePrivateMindspaceRepository({ firestore: database, uid: "alice" }),
+            isSessionCurrent: () => true,
+            shouldDeferPull: () => false,
+            onResult: () => {},
+            onError: (error) => { throw error; }
+        });
+        return { local, controller };
+    }
+
+    const first = await device(firstDatabase);
+    const second = await device(secondDatabase);
+    const id = "private-two-devices";
+    const payload = await encryptPrivateMindspaceEnvelope({
+        id,
+        name: "Secret name",
+        favorite: true,
+        favoriteIcon: "heart",
+        private: true,
+        content: "Secret body"
+    }, await createVaultKey());
+    const localPlaceholder = {
+        id,
+        name: "Private MindSpace",
+        favorite: false,
+        private: true,
+        privateSyncPayload: payload
+    };
+
+    try {
+        await first.local.create(localPlaceholder);
+        await first.controller.request();
+        const stored = await getDoc(doc(firstDatabase, "users/alice/privateMindspaceSync", id));
+        assert.deepEqual(Object.keys(stored.data()).sort(), ["payload", "revision"]);
+        assert.equal(JSON.stringify(stored.data()).includes("Secret name"), false);
+        assert.equal(JSON.stringify(stored.data()).includes("Secret body"), false);
+
+        await second.controller.request();
+        assert.deepEqual(second.local.getSnapshot(), [localPlaceholder]);
+    } finally {
+        first.controller.stop();
+        second.controller.stop();
+    }
 });
 
 test("versioned account repository reports server changes and unregisters its watcher", async () => {

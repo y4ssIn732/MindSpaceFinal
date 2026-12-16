@@ -12,6 +12,11 @@ import {
     writeBatch
 } from "firebase/firestore";
 import { copyPublicMindspace } from "./mindspace-public.js";
+import {
+    copyPrivateVaultRecoveryData,
+    isValidPrivateMindspaceEnvelope,
+    isValidPrivateVaultRecoveryRecord
+} from "./private-vault.js";
 
 const firestoreBatchLimit = 500;
 const revisionPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -80,6 +85,50 @@ function fromVersionedDocument(snapshot) {
         mindspace: data.mindspace === null
             ? null
             : copyPublicMindspace({ ...data.mindspace, id: snapshot.id })
+    };
+}
+
+function copyPrivateMindspaceEnvelope(envelope) {
+    if (!isValidPrivateMindspaceEnvelope(envelope)) {
+        throw new TypeError("The encrypted private MindSpace payload is invalid.");
+    }
+    return {
+        version: envelope.version,
+        iv: envelope.iv,
+        ciphertext: envelope.ciphertext
+    };
+}
+
+function fromVersionedPrivateDocument(snapshot) {
+    const data = snapshot.data();
+    if (!data ||
+        Object.keys(data).sort().join(",") !== "payload,revision" ||
+        typeof data.revision !== "string" ||
+        !revisionPattern.test(data.revision)) {
+        throw new TypeError("The versioned private MindSpace record is invalid.");
+    }
+    return {
+        id: snapshot.id,
+        revision: data.revision,
+        payload: data.payload === null ? null : copyPrivateMindspaceEnvelope(data.payload)
+    };
+}
+
+function fromVersionedPrivateVaultRecoveryDocument(snapshot) {
+    const data = snapshot.data();
+    if (!isValidPrivateVaultRecoveryRecord(data)) {
+        throw new TypeError("The private vault recovery record is invalid.");
+    }
+    return {
+        version: data.version,
+        revision: data.revision,
+        prfSalt: data.prfSalt,
+        recoveryWrapper: {
+            version: data.recoveryWrapper.version,
+            salt: data.recoveryWrapper.salt,
+            iv: data.recoveryWrapper.iv,
+            ciphertext: data.recoveryWrapper.ciphertext
+        }
     };
 }
 
@@ -152,6 +201,120 @@ export function createFirebaseVersionedMindspaceRepository({ firestore, uid }) {
                     mindspace: next === null ? null : toFirestoreData(next)
                 });
                 return { status: "saved", account: { id, revision, mindspace: next } };
+            });
+        }
+    };
+}
+
+export function createFirebasePrivateMindspaceRepository({ firestore, uid }) {
+    if (!firestore) throw new TypeError("A Firestore instance is required.");
+    if (typeof uid !== "string" || uid.length === 0 || uid.includes("/")) {
+        throw new TypeError("A valid authenticated user ID is required.");
+    }
+    const records = collection(firestore, "users", uid, "privateMindspaceSync");
+
+    return {
+        watchChanges(onChange, onError) {
+            if (typeof onChange !== "function" || typeof onError !== "function") {
+                throw new TypeError("Account change and error callbacks are required.");
+            }
+            return onSnapshot(records, (snapshot) => {
+                if (snapshot.metadata.fromCache || snapshot.docChanges().length === 0) return;
+                try {
+                    snapshot.docChanges().forEach((change) => fromVersionedPrivateDocument(change.doc));
+                    onChange();
+                } catch (error) {
+                    onError(error);
+                }
+            }, onError);
+        },
+        async list() {
+            const snapshot = await getDocsFromServer(records);
+            return snapshot.docs.map(fromVersionedPrivateDocument);
+        },
+        async get(id) {
+            validateId(id);
+            const snapshot = await getDocFromServer(doc(records, id));
+            return snapshot.exists() ? fromVersionedPrivateDocument(snapshot) : null;
+        },
+        async compareAndSet(id, expectedRevision, nextPayload) {
+            validateId(id);
+            if (expectedRevision !== null &&
+                (typeof expectedRevision !== "string" || !revisionPattern.test(expectedRevision))) {
+                throw new TypeError("The expected revision must be a UUID or null.");
+            }
+            const payload = nextPayload === null ? null : copyPrivateMindspaceEnvelope(nextPayload);
+            if (!globalThis.crypto || typeof globalThis.crypto.randomUUID !== "function") {
+                throw new Error("Secure random UUID generation is required for synchronization.");
+            }
+            const revision = globalThis.crypto.randomUUID();
+            const reference = doc(records, id);
+
+            return runTransaction(firestore, async (transaction) => {
+                const snapshot = await transaction.get(reference);
+                const current = snapshot.exists() ? fromVersionedPrivateDocument(snapshot) : null;
+                if ((current ? current.revision : null) !== expectedRevision) {
+                    return { status: "account-changed", account: current };
+                }
+                if (current === null && payload === null) {
+                    return { status: "saved", account: null };
+                }
+                if (current && revision === current.revision) {
+                    throw new Error("Could not generate a new private MindSpace revision.");
+                }
+                transaction.set(reference, { revision, payload });
+                return {
+                    status: "saved",
+                    account: { id, revision, payload }
+                };
+            });
+        }
+    };
+}
+
+export function createFirebasePrivateVaultRecoveryRepository({ firestore, uid }) {
+    if (!firestore) throw new TypeError("A Firestore instance is required.");
+    if (typeof uid !== "string" || uid.length === 0 || uid.includes("/")) {
+        throw new TypeError("A valid authenticated user ID is required.");
+    }
+    const reference = doc(firestore, "users", uid, "privateVaults", "main");
+
+    return {
+        async get() {
+            const snapshot = await getDocFromServer(reference);
+            return snapshot.exists() ? fromVersionedPrivateVaultRecoveryDocument(snapshot) : null;
+        },
+        async compareAndSet(expectedRevision, nextVault) {
+            if (expectedRevision !== null &&
+                (typeof expectedRevision !== "string" || !revisionPattern.test(expectedRevision))) {
+                throw new TypeError("The expected revision must be a UUID or null.");
+            }
+            const recoveryData = nextVault === null ? null : copyPrivateVaultRecoveryData(nextVault);
+            if (!globalThis.crypto || typeof globalThis.crypto.randomUUID !== "function") {
+                throw new Error("Secure random UUID generation is required for synchronization.");
+            }
+            const revision = globalThis.crypto.randomUUID();
+
+            return runTransaction(firestore, async (transaction) => {
+                const snapshot = await transaction.get(reference);
+                const current = snapshot.exists()
+                    ? fromVersionedPrivateVaultRecoveryDocument(snapshot)
+                    : null;
+                if ((current ? current.revision : null) !== expectedRevision) {
+                    return { status: "account-changed", account: current };
+                }
+                if (current === null && recoveryData === null) {
+                    return { status: "saved", account: null };
+                }
+                if (recoveryData === null) {
+                    throw new TypeError("Private vault recovery data cannot be deleted.");
+                }
+                if (current && revision === current.revision) {
+                    throw new Error("Could not generate a new private vault recovery revision.");
+                }
+                const account = { ...recoveryData, revision };
+                transaction.set(reference, account);
+                return { status: "saved", account };
             });
         }
     };

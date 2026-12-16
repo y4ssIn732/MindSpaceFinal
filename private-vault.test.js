@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
     createPrfSalt,
+    createPrivateVaultFromRecoveryRecord,
     createPrivateVaultRepository,
     createRecoveryKey,
     createVaultKey,
     decryptVaultContent,
+    decryptPrivateMindspaceEnvelope,
+    encryptPrivateMindspaceEnvelope,
     encryptVaultContent,
+    isValidPrivateMindspaceEnvelope,
     unwrapVaultKeyWithPasskey,
     unwrapVaultKeyWithRecoveryKey,
     wrapVaultKeyWithPasskey,
@@ -61,6 +65,31 @@ test("vault wrappers reject incorrect credential material and bind content to it
     );
 });
 
+test("private sync envelopes encrypt all MindSpace fields and bind ciphertext to its ID", async () => {
+    const key = await createVaultKey();
+    const mindspace = {
+        id: "private-space",
+        name: "Sensitive name",
+        favorite: true,
+        private: true,
+        favoriteIcon: "heart",
+        content: "<p>Sensitive body</p>"
+    };
+    const envelope = await encryptPrivateMindspaceEnvelope(mindspace, key);
+
+    assert.equal(isValidPrivateMindspaceEnvelope(envelope), true);
+    assert.equal(JSON.stringify(envelope).includes(mindspace.name), false);
+    assert.equal(JSON.stringify(envelope).includes(mindspace.content), false);
+    assert.deepEqual(await decryptPrivateMindspaceEnvelope(envelope, key, mindspace.id), mindspace);
+    await assert.rejects(() =>
+        decryptPrivateMindspaceEnvelope(envelope, key, "another-space")
+    );
+    await assert.rejects(
+        () => encryptPrivateMindspaceEnvelope({ ...mindspace, plaintextMetadata: "must not sync" }, key),
+        TypeError
+    );
+});
+
 test("recovery wrapper rejects a different recovery key", async () => {
     const key = await createVaultKey();
     const recoveryWrapper = await wrapVaultKeyWithRecoveryKey(key, createRecoveryKey());
@@ -68,6 +97,34 @@ test("recovery wrapper rejects a different recovery key", async () => {
     await assert.rejects(() =>
         unwrapVaultKeyWithRecoveryKey(recoveryWrapper, createRecoveryKey())
     );
+});
+
+test("recovery record restores a vault without sharing a device passkey wrapper", async () => {
+    const key = await createVaultKey();
+    const recoveryKey = createRecoveryKey();
+    const localVault = {
+        version: 1,
+        accountUid: "account-1",
+        prfSalt: createPrfSalt(),
+        passkeyWrappers: [],
+        recoveryWrapper: await wrapVaultKeyWithRecoveryKey(key, recoveryKey)
+    };
+    const recoveryRecord = {
+        version: 1,
+        revision: "00000000-0000-4000-8000-000000000001",
+        prfSalt: localVault.prfSalt,
+        recoveryWrapper: localVault.recoveryWrapper
+    };
+    const restoredVault = createPrivateVaultFromRecoveryRecord(recoveryRecord, "account-1");
+    const restoredKey = await unwrapVaultKeyWithRecoveryKey(restoredVault.recoveryWrapper, recoveryKey);
+    const encryptedContent = await encryptVaultContent("recovered private content", key, "space-1");
+
+    assert.deepEqual(restoredVault.passkeyWrappers, []);
+    assert.equal(
+        await decryptVaultContent(encryptedContent, restoredKey, "space-1"),
+        "recovered private content"
+    );
+    assert.equal(JSON.stringify(recoveryRecord).includes(recoveryKey), false);
 });
 
 test("private-vault repository validates and persists wrapper metadata", () => {

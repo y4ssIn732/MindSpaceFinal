@@ -28,11 +28,58 @@ function isEncodedBytes(value, length) {
     }
 }
 
+function isEncodedBytesLongerThan(value, length) {
+    try {
+        return base64UrlToBytes(value).length > length;
+    } catch {
+        return false;
+    }
+}
+
 function isWrappedKey(value) {
     return Boolean(value &&
         typeof value === "object" &&
         isEncodedBytes(value.iv, 12) &&
         isEncodedBytes(value.ciphertext, vaultKeyLength + 16));
+}
+
+export function isValidPrivateMindspaceEnvelope(envelope) {
+    return Boolean(envelope &&
+        typeof envelope === "object" &&
+        !Array.isArray(envelope) &&
+        Object.keys(envelope).sort().join(",") === "ciphertext,iv,version" &&
+        envelope.version === 1 &&
+        isEncodedBytes(envelope.iv, 12) &&
+        isEncodedBytesLongerThan(envelope.ciphertext, 16));
+}
+
+function copyPrivateMindspacePayload(mindspace) {
+    const allowedFields = ["id", "name", "favorite", "private", "favoriteIcon", "content"];
+    if (!mindspace ||
+        typeof mindspace !== "object" ||
+        Array.isArray(mindspace) ||
+        Object.keys(mindspace).some((field) => !allowedFields.includes(field)) ||
+        typeof mindspace.id !== "string" ||
+        mindspace.id.length === 0 ||
+        mindspace.id.includes("/") ||
+        typeof mindspace.name !== "string" ||
+        typeof mindspace.favorite !== "boolean" ||
+        mindspace.private !== true ||
+        typeof mindspace.content !== "string" ||
+        (mindspace.favoriteIcon !== undefined &&
+            !["star", "heart", "lightning", "sun", "moon-stars", "flower1", "bookmark", "gem"]
+                .includes(mindspace.favoriteIcon))) {
+        throw new TypeError("The private MindSpace payload is invalid.");
+    }
+
+    return {
+        id: mindspace.id,
+        name: mindspace.name,
+        favorite: mindspace.favorite,
+        private: true,
+        ...(mindspace.favoriteIcon === undefined ? {} : { favoriteIcon: mindspace.favoriteIcon }),
+        content: mindspace.content
+    };
 }
 
 export function isValidPrivateVault(vault) {
@@ -54,6 +101,61 @@ export function isValidPrivateVault(vault) {
         isEncodedBytes(vault.recoveryWrapper.salt, 32) &&
         isWrappedKey(vault.recoveryWrapper)
     );
+}
+
+export function isValidPrivateVaultRecoveryRecord(record) {
+    const wrapper = record?.recoveryWrapper;
+    return Boolean(record &&
+        typeof record === "object" &&
+        !Array.isArray(record) &&
+        Object.keys(record).sort().join(",") === "prfSalt,recoveryWrapper,revision,version" &&
+        record.version === 1 &&
+        typeof record.revision === "string" &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(record.revision) &&
+        isEncodedBytes(record.prfSalt, 32) &&
+        wrapper &&
+        typeof wrapper === "object" &&
+        !Array.isArray(wrapper) &&
+        Object.keys(wrapper).sort().join(",") === "ciphertext,iv,salt,version" &&
+        wrapper.version === 1 &&
+        isEncodedBytes(wrapper.salt, 32) &&
+        isWrappedKey(wrapper));
+}
+
+export function copyPrivateVaultRecoveryData(vault) {
+    if (!isValidPrivateVault(vault)) {
+        throw new TypeError("The private vault recovery data is invalid.");
+    }
+    return {
+        version: 1,
+        prfSalt: vault.prfSalt,
+        recoveryWrapper: {
+            version: 1,
+            salt: vault.recoveryWrapper.salt,
+            iv: vault.recoveryWrapper.iv,
+            ciphertext: vault.recoveryWrapper.ciphertext
+        }
+    };
+}
+
+export function createPrivateVaultFromRecoveryRecord(record, accountUid) {
+    if (!isValidPrivateVaultRecoveryRecord(record) ||
+        typeof accountUid !== "string" ||
+        accountUid.length === 0) {
+        throw new TypeError("The private vault recovery record is invalid.");
+    }
+    return {
+        version: 1,
+        accountUid,
+        prfSalt: record.prfSalt,
+        passkeyWrappers: [],
+        recoveryWrapper: {
+            version: 1,
+            salt: record.recoveryWrapper.salt,
+            iv: record.recoveryWrapper.iv,
+            ciphertext: record.recoveryWrapper.ciphertext
+        }
+    };
 }
 
 export function createPrivateVaultRepository(storage) {
@@ -261,4 +363,49 @@ export async function decryptVaultContent(encryptedContent, key, mindspaceId) {
         base64UrlToBytes(encryptedContent.ciphertext)
     );
     return new TextDecoder().decode(plaintext);
+}
+
+export async function encryptPrivateMindspaceEnvelope(mindspace, key) {
+    const payload = copyPrivateMindspacePayload(mindspace);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const additionalData = encoder.encode(`mindspace:private-sync:v1:${payload.id}`);
+    const ciphertext = await crypto.subtle.encrypt(
+        { name: "AES-GCM", iv, additionalData },
+        key,
+        encoder.encode(JSON.stringify(payload))
+    );
+    return {
+        version: 1,
+        iv: bytesToBase64Url(iv),
+        ciphertext: bytesToBase64Url(new Uint8Array(ciphertext))
+    };
+}
+
+export async function decryptPrivateMindspaceEnvelope(envelope, key, mindspaceId) {
+    if (!isValidPrivateMindspaceEnvelope(envelope) ||
+        typeof mindspaceId !== "string" ||
+        mindspaceId.length === 0 ||
+        mindspaceId.includes("/")) {
+        throw new TypeError("The private MindSpace envelope is invalid.");
+    }
+    const plaintext = await crypto.subtle.decrypt(
+        {
+            name: "AES-GCM",
+            iv: base64UrlToBytes(envelope.iv),
+            additionalData: encoder.encode(`mindspace:private-sync:v1:${mindspaceId}`)
+        },
+        key,
+        base64UrlToBytes(envelope.ciphertext)
+    );
+    let payload;
+    try {
+        payload = JSON.parse(new TextDecoder().decode(plaintext));
+    } catch (error) {
+        throw new Error("The encrypted private MindSpace payload could not be read.", { cause: error });
+    }
+    const mindspace = copyPrivateMindspacePayload(payload);
+    if (mindspace.id !== mindspaceId) {
+        throw new TypeError("The encrypted private MindSpace ID does not match its document.");
+    }
+    return mindspace;
 }
