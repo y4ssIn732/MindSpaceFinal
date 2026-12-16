@@ -1,5 +1,7 @@
 import { createLocalMindspaceRepository, LocalMindspacesChangedError } from "./mindspace-repository.js";
 import { createAccountLocalStorage } from "./account-local-storage.js";
+import { acquireMindspaceEditorAccess } from "./mindspace-editor-access.js";
+import { createWebsiteSync } from "./website-sync.js";
 import {
     createPrfSalt,
     createPrivateVaultRepository,
@@ -35,6 +37,7 @@ const sidebarSettingsPage = document.getElementById("sidebar-settings-page");
 const sidebarSettingsToggle = document.getElementById("sidebar-settings-toggle");
 const sidebarSettingsBack = document.getElementById("sidebar-settings-back");
 const accountSyncStatus = document.getElementById("account-sync-status");
+const accountSyncReview = document.getElementById("account-sync-review");
 const accountPasskeyAction = document.getElementById("account-passkey-action");
 const accountRecoverySetupPreview = document.getElementById("account-recovery-setup-preview");
 const accountRecoveryRestorePreview = document.getElementById("account-recovery-restore-preview");
@@ -60,6 +63,7 @@ const deleteConfirmation = document.getElementById("delete-confirmation");
 const backupConfirmation = document.getElementById("backup-confirmation");
 const conflictDialog = document.getElementById("conflict-dialog");
 const conflictForm = document.getElementById("conflict-form");
+const conflictCancel = conflictForm.querySelector('button[value="cancel"]');
 const conflictInstructions = document.getElementById("conflict-instructions");
 const conflictPreview = document.getElementById("conflict-preview");
 const conflictResult = document.getElementById("conflict-result");
@@ -94,6 +98,13 @@ const conflictVersions = {
         favorite: document.getElementById("conflict-previous-account-favorite"),
         content: document.getElementById("conflict-previous-account-content"),
         button: document.getElementById("conflict-use-previous-account")
+    },
+    draft: {
+        section: document.getElementById("conflict-draft"),
+        name: document.getElementById("conflict-draft-name"),
+        favorite: document.getElementById("conflict-draft-favorite"),
+        content: document.getElementById("conflict-draft-content"),
+        button: document.getElementById("conflict-use-draft")
     }
 };
 const accountPrototypeDialog = document.getElementById("account-prototype-dialog");
@@ -141,6 +152,11 @@ let privateVaultRepository = null;
 let activeAccountUid = null;
 let sessionTransitionPending = false;
 let accountSessionGeneration = 0;
+let openedMindspaceAccess = null;
+// Keep disabled until sync and conflict flows are fully tested and UI refresh is safe.
+const websiteSyncEnabled = false;
+let websiteSync = null;
+let websiteSyncConflicts = [];
 const mindspaceSnapshotBaselines = new WeakMap();
 let accountAuthPromise;
 const mindspaceIdleLockDelay = 60 * 1000;
@@ -559,6 +575,7 @@ async function saveMindspaces(mindspaces) {
     const expectedMindspaces = mindspaceSnapshotBaselines.get(mindspaces) || mindspaceRepository.getSnapshot();
     try {
         await mindspaceRepository.replaceAll(mindspaces, { expectedMindspaces });
+        requestWebsiteSync();
     } catch (error) {
         if (error instanceof LocalMindspacesChangedError) {
             console.error("Could not save an outdated MindSpace snapshot.", error);
@@ -567,6 +584,76 @@ async function saveMindspaces(mindspaces) {
         }
         throw error;
     }
+}
+
+function requestWebsiteSync() {
+    if (!websiteSync) return;
+    websiteSync.request().catch((error) => {
+        console.error("Could not schedule MindSpace synchronization.", error);
+        accountSyncStatus.textContent = "Could not synchronize MindSpaces. Your changes remain on this device.";
+    });
+}
+
+function releaseEditorAccess(access) {
+    if (!access) return;
+    access.release().then(requestWebsiteSync).catch((error) => {
+        console.error("Could not release MindSpace editor access.", error);
+        accountSyncStatus.textContent = "Could not release the MindSpace editor. Reload this tab after saving.";
+    });
+}
+
+function refreshVisibleMindspaceLists() {
+    const modalOpen = [deleteConfirmation, backupConfirmation, conflictDialog, accountAuthDialog,
+        accountPrototypeDialog, privateVaultDialog, favoriteIconDialog].some((dialog) => dialog.open);
+    if (pageLayout.hidden || mindspaceId !== null || !sidebarRecentPage.hidden || modalOpen || mindspaceEditMode ||
+        renamingMindspaceId || !nameInput.hidden || !mindspaceSearchPanel.hidden ||
+        document.activeElement?.closest("#sidebar-recent-list, #sidebar-search-results")) return;
+    renderMindspaces();
+    renderRecentMindspaces();
+}
+
+function prepareWebsiteSync(uid, generation) {
+    let syncAuth = null;
+    return createWebsiteSync({
+        enabled: websiteSyncEnabled,
+        localRepository: mindspaceRepository,
+        async createAccountRepository() {
+            const [{ firestore, firebaseAuth }, { createFirebaseVersionedMindspaceRepository }] = await Promise.all([
+                import("./firebase-client.js"),
+                import("./mindspace-firestore-repository.js")
+            ]);
+            syncAuth = firebaseAuth;
+            if (!firebaseAuth.currentUser || firebaseAuth.currentUser.uid !== uid ||
+                !firebaseAuth.currentUser.emailVerified) {
+                throw new Error("The verified account session changed.");
+            }
+            return createFirebaseVersionedMindspaceRepository({ firestore, uid });
+        },
+        isSessionCurrent: () => activeAccountUid === uid && accountSessionGeneration === generation &&
+            !sessionTransitionPending && (!syncAuth ||
+                Boolean(syncAuth.currentUser && syncAuth.currentUser.uid === uid && syncAuth.currentUser.emailVerified)),
+        shouldDeferPull: (id) => mindspaceId === id && document.body.classList.contains("document-open"),
+        onResult(result) {
+            const hadConflicts = websiteSyncConflicts.length > 0;
+            websiteSyncConflicts = result.conflicts;
+            accountSyncReview.hidden = !websiteSyncConflicts.some((conflict) =>
+                conflict.type === "edit" || conflict.type === "deletion");
+            if (result.conflicts.length) {
+                accountSyncStatus.textContent = "Some MindSpaces need attention before they can sync.";
+            } else if (result.retryIds.length || result.deferredIds?.length) {
+                accountSyncStatus.textContent = "Some MindSpaces are waiting to sync.";
+            } else if (hadConflicts) {
+                accountSyncStatus.textContent = "No versions need review.";
+            } else {
+                accountSyncStatus.textContent = "MindSpaces are up to date.";
+            }
+            refreshVisibleMindspaceLists();
+        },
+        onError(error) {
+            console.error("Could not synchronize MindSpaces.", error);
+            accountSyncStatus.textContent = "Could not synchronize MindSpaces. Your changes remain on this device.";
+        }
+    });
 }
 
 function createMindspaceBackup() {
@@ -1080,7 +1167,8 @@ function openSidebarNotifications() {
 
 function closeSidebarRecent(restoreFocus = true) {
     if (sidebarRecentPage.hidden && sidebarPageTarget === "navigation") return Promise.resolve();
-    return queueSidebarPageTransition("navigation", restoreFocus ? recentMindspacesToggle : null);
+    return queueSidebarPageTransition("navigation", restoreFocus ? recentMindspacesToggle : null)
+        .then(refreshVisibleMindspaceLists);
 }
 
 function openSidebarRecent() {
@@ -1154,7 +1242,10 @@ function setMindspaceEditMode(mode) {
     main.classList.toggle("mindspace-editing", Boolean(mode));
     closeMindspaceEditMenu();
     updateMindspaceEditPlacement();
-    if (!mode) restoreSidebarAfterFunction();
+    if (!mode) {
+        restoreSidebarAfterFunction();
+        refreshVisibleMindspaceLists();
+    }
 }
 
 function getRecentMindspaceIds() {
@@ -1536,9 +1627,73 @@ function describeConflictFavorite(mindspace) {
     return `Favorite: ${mindspace.favorite ? "On" : "Off"} · Icon: ${icon.label}`;
 }
 
+function renderConflictVersions() {
+    Object.entries(conflictVersions).forEach(([key, elements]) => {
+        const version = conflictState.versions[key];
+        if (elements.section) {
+            elements.section.hidden = version === undefined;
+            if (version === undefined) return;
+        }
+        elements.name.textContent = version ? version.name : "Deleted";
+        elements.favorite.textContent = version ? describeConflictFavorite(version) : "";
+        elements.content.hidden = version === null;
+        elements.content.innerHTML = version ? sanitizeMindspaceContent(version.content || "") : "";
+        elements.button.textContent = version ? "Use as starting version" : "Accept deletion";
+        elements.button.setAttribute("aria-pressed", String(key === conflictState.selected));
+    });
+}
+
+function removeSavedConflictDrafts() {
+    Object.keys(conflictVersions).filter((key) => key.startsWith("savedDraft")).forEach((key) => {
+        conflictVersions[key].section.remove();
+        delete conflictVersions[key];
+    });
+}
+
+function addSavedConflictDraft(mindspace, index) {
+    const key = `savedDraft${index}`;
+    const section = document.createElement("section");
+    section.className = "conflict-version";
+    section.id = `conflict-saved-draft-${index}`;
+    const title = document.createElement("h3");
+    title.id = `${section.id}-title`;
+    title.textContent = "Earlier draft";
+    section.setAttribute("aria-labelledby", title.id);
+    const name = document.createElement("p");
+    const favorite = document.createElement("p");
+    favorite.className = "conflict-favorite";
+    const content = document.createElement("div");
+    content.className = "conflict-content";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("aria-controls", "conflict-result");
+    button.addEventListener("click", () => selectConflictVersion(key));
+    section.append(title, name, favorite, content, button);
+    conflictDialog.querySelector(".conflict-versions").append(section);
+    conflictVersions[key] = { section, name, favorite, content, button };
+    conflictState.versions[key] = mindspace;
+}
+
+function collectConflictDrafts(state, current) {
+    const drafts = [];
+    for (const [source, version] of Object.entries(state.versions)) {
+        if (source === state.selected || !version) continue;
+        const draft = state.drafts[source];
+        let value = source === "draft" || source.startsWith("savedDraft") ? version : null;
+        if (draft) {
+            const edited = { ...version, name: draft.name };
+            if (draft.contentChanged) edited.content = draft.content;
+            if (JSON.stringify(edited) !== JSON.stringify(version) || value) value = edited;
+        }
+        if (value && JSON.stringify(value) !== JSON.stringify(current) &&
+            !drafts.some((item) => JSON.stringify(item) === JSON.stringify(value))) drafts.push(value);
+    }
+    return drafts;
+}
+
 function selectConflictVersion(source) {
     if (!conflictState) throw new Error("No MindSpace conflict is open.");
-    if (conflictState.selected && conflictState.versions[conflictState.selected]) {
+    if (conflictState.selected && conflictState.selectedVersion) {
         conflictState.drafts[conflictState.selected] = {
             name: conflictResultName.value,
             content: sanitizeMindspaceContent(conflictResultContent.innerHTML),
@@ -1549,6 +1704,7 @@ function selectConflictVersion(source) {
     const version = conflictState.versions[source];
     const draft = conflictState.drafts[source];
     conflictState.selected = source;
+    conflictState.selectedVersion = version;
     conflictResultName.disabled = version === null;
     Object.entries(conflictVersions).forEach(([key, elements]) => {
         elements.button.setAttribute("aria-pressed", String(key === source));
@@ -1566,14 +1722,15 @@ function selectConflictVersion(source) {
     conflictResultFavorite.textContent = describeConflictFavorite(version);
     const sourceLabels = {
         local: "This device", account: "Account",
-        previousLocal: "Earlier device version", previousAccount: "Earlier account version"
+        previousLocal: "Earlier device version", previousAccount: "Earlier account version", draft: "Your draft"
     };
-    document.getElementById("conflict-result-title").textContent = `Result · Starting version: ${sourceLabels[source]}`;
+    document.getElementById("conflict-result-title").textContent =
+        `Result · Starting version: ${sourceLabels[source] || "Earlier draft"}`;
     conflictResult.hidden = false;
     conflictResult.scrollIntoView({ block: "nearest" });
 }
 
-export function requestMindspaceConflictResolution({ local, account, previousLocal, previousAccount }) {
+export function requestMindspaceConflictResolution({ local, account, previousLocal, previousAccount, onConfirm = null }) {
     if (conflictDialog.open) throw new Error("A MindSpace conflict is already open.");
     const versions = [local, account, previousLocal, previousAccount];
     const present = versions.filter((version) => version !== null && version !== undefined);
@@ -1584,26 +1741,17 @@ export function requestMindspaceConflictResolution({ local, account, previousLoc
     }
 
     conflictState = {
-        versions: Object.fromEntries(Object.entries({ local, account, previousLocal, previousAccount })
+        versions: Object.fromEntries(Object.entries({ local, account, previousLocal, previousAccount, draft: undefined })
             .map(([key, version]) => [key, version ? { ...version } : version])),
         drafts: {},
         selected: null,
+        selectedVersion: null,
         contentChanged: false,
-        resolution: null
+        resolution: null,
+        onConfirm,
+        busy: false
     };
-    Object.entries(conflictVersions).forEach(([key, elements]) => {
-        const version = conflictState.versions[key];
-        if (elements.section) {
-            elements.section.hidden = version === undefined;
-            if (version === undefined) return;
-        }
-        elements.name.textContent = version ? version.name : "Deleted";
-        elements.favorite.textContent = version ? describeConflictFavorite(version) : "";
-        elements.content.hidden = version === null;
-        elements.content.innerHTML = version ? sanitizeMindspaceContent(version.content || "") : "";
-        elements.button.textContent = version ? "Use as starting version" : "Accept deletion";
-        elements.button.setAttribute("aria-pressed", "false");
-    });
+    renderConflictVersions();
     conflictResult.hidden = true;
     conflictResultName.disabled = false;
     conflictConfirm.disabled = true;
@@ -1620,11 +1768,15 @@ export function requestMindspaceConflictResolution({ local, account, previousLoc
             conflictState = null;
             conflictEditorState = null;
             Object.values(conflictVersions).forEach((elements) => {
+                elements.button.disabled = false;
                 elements.name.textContent = "";
                 elements.favorite.textContent = "";
                 elements.content.replaceChildren();
             });
+            removeSavedConflictDrafts();
             conflictResultName.value = "";
+            conflictResultContent.contentEditable = "true";
+            conflictCancel.textContent = "Cancel";
             conflictResultFavorite.textContent = "";
             conflictResultContent.replaceChildren();
             resolve(resolution);
@@ -1667,30 +1819,158 @@ conflictResultContent.addEventListener("beforeinput", (event) => {
     }
 });
 
-conflictForm.addEventListener("submit", (event) => {
+conflictForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (event.submitter?.value !== "confirm") {
         closeMindspaceModal(conflictDialog, "cancel");
         return;
     }
-    const selected = conflictState.versions[conflictState.selected];
-    if (selected === null) {
-        conflictState.resolution = { mindspace: null };
-        closeMindspaceModal(conflictDialog, "confirm");
-        return;
-    }
-    if (!conflictResultName.value.trim()) {
+    const state = conflictState;
+    if (!state || state.busy || !state.selected) return;
+    const selected = state.selectedVersion;
+    if (selected !== null && !conflictResultName.value.trim()) {
         conflictError.textContent = "Enter a name for the result.";
         conflictError.hidden = false;
         conflictResultName.focus();
         return;
     }
-    const mindspace = { ...selected, name: conflictResultName.value };
-    if (conflictState.contentChanged) {
+    const mindspace = selected === null ? null : { ...selected, name: conflictResultName.value };
+    if (mindspace && state.contentChanged) {
         mindspace.content = sanitizeMindspaceContent(conflictResultContent.innerHTML);
     }
-    conflictState.resolution = { mindspace };
-    closeMindspaceModal(conflictDialog, "confirm");
+    const resolution = { mindspace };
+    state.busy = true;
+    conflictCancel.textContent = "Close";
+    conflictConfirm.disabled = true;
+    conflictResultName.disabled = true;
+    conflictResultContent.contentEditable = "false";
+    Object.values(conflictVersions).forEach((elements) => { elements.button.disabled = true; });
+    try {
+        const result = state.onConfirm ? await state.onConfirm(resolution) : { status: "resolved" };
+        if (conflictState !== state || !conflictDialog.open || closingDialogs.has(conflictDialog)) return;
+        if (result.status === "resolved") {
+            state.resolution = resolution;
+            closeMindspaceModal(conflictDialog, "confirm");
+            return;
+        }
+        if (result.status === "changed") {
+            const savedDrafts = collectConflictDrafts(state, mindspace);
+            removeSavedConflictDrafts();
+            state.versions = { ...result.versions, draft: mindspace };
+            state.drafts = {};
+            state.selected = "draft";
+            state.selectedVersion = mindspace;
+            savedDrafts.forEach((item, index) => addSavedConflictDraft(item, index));
+            renderConflictVersions();
+            if (mindspace) {
+                document.getElementById("conflict-result-title").textContent = "Result · Starting version: Your draft";
+            }
+        }
+        conflictError.textContent = result.message;
+        conflictError.hidden = false;
+    } catch (error) {
+        console.error("Could not save the MindSpace conflict decision.", error);
+        if (conflictState === state && conflictDialog.open && !closingDialogs.has(conflictDialog)) {
+            conflictError.textContent = "Could not save your choice. Your draft is still here; try again.";
+            conflictError.hidden = false;
+        }
+    } finally {
+        if (conflictState === state && conflictDialog.open && !closingDialogs.has(conflictDialog)) {
+            state.busy = false;
+            conflictCancel.textContent = "Cancel";
+            conflictConfirm.disabled = false;
+            conflictResultName.disabled = state.selectedVersion === null;
+            conflictResultContent.contentEditable = "true";
+            Object.values(conflictVersions).forEach((elements) => { elements.button.disabled = false; });
+        }
+    }
+});
+
+function conflictDialogVersions(versions) {
+    if (versions.status !== "available" || !versions.account) return null;
+    const savedLocal = versions.saved.local;
+    const savedAccount = versions.saved.account.mindspace;
+    const account = versions.account.mindspace;
+    return {
+        local: versions.local,
+        account,
+        previousLocal: JSON.stringify(savedLocal) === JSON.stringify(versions.local) ? undefined : savedLocal,
+        previousAccount: JSON.stringify(savedAccount) === JSON.stringify(account) ? undefined : savedAccount
+    };
+}
+
+accountSyncReview.addEventListener("click", async () => {
+    const controller = websiteSync;
+    const conflict = websiteSyncConflicts.find((item) => item.type === "edit" || item.type === "deletion");
+    if (!controller || !conflict || conflictDialog.open) return;
+    if (mindspaceId === conflict.id) {
+        accountSyncStatus.textContent = "Close this MindSpace before reviewing its versions.";
+        return;
+    }
+
+    accountSyncReview.disabled = true;
+    try {
+        let reviewed = await controller.inspectConflict(conflict);
+        if (websiteSync !== controller) return;
+        const versions = conflictDialogVersions(reviewed);
+        if (!versions) {
+            accountSyncStatus.textContent = "Could not check these versions. Your MindSpace is unchanged.";
+            return;
+        }
+        await requestMindspaceConflictResolution({
+            ...versions,
+            async onConfirm({ mindspace }) {
+                const result = await controller.resolveConflict(conflict, mindspace, reviewed);
+                if (websiteSync !== controller) throw new Error("The MindSpace account session changed.");
+                if (result.status === "resolved") {
+                    websiteSyncConflicts = websiteSyncConflicts.filter((item) => item.id !== conflict.id);
+                    accountSyncReview.hidden = !websiteSyncConflicts.some((item) =>
+                        item.type === "edit" || item.type === "deletion");
+                    accountSyncStatus.textContent = websiteSyncConflicts.length
+                        ? "More MindSpaces need attention before they can sync."
+                        : "Your choice was saved.";
+                    try {
+                        if (mindspaceId === null && !renamingMindspaceId && !mindspaceEditMode) renderMindspaces();
+                        renderRecentMindspaces();
+                    } catch (error) {
+                        console.error("Could not refresh the MindSpace list after resolving a conflict.", error);
+                        accountSyncStatus.textContent = "Your choice was saved. Reload to update the list.";
+                    }
+                    return { status: "resolved" };
+                }
+                if (result.status === "editor-open") {
+                    return {
+                        status: "blocked",
+                        message: "Close this MindSpace in all tabs before confirming. Your draft is still here."
+                    };
+                }
+                if (result.status === "local-changed" || result.status === "account-changed") {
+                    const latest = await controller.inspectConflict(conflict);
+                    if (websiteSync !== controller) throw new Error("The MindSpace account session changed.");
+                    const updated = conflictDialogVersions(latest);
+                    if (updated) {
+                        reviewed = latest;
+                        return {
+                            status: "changed",
+                            versions: updated,
+                            message: "A version changed. Review the updated versions before confirming again."
+                        };
+                    }
+                }
+                return {
+                    status: "blocked",
+                    message: "These versions could not be checked. Your draft is still here."
+                };
+            }
+        });
+    } catch (error) {
+        console.error("Could not review the MindSpace conflict.", error);
+        if (websiteSync === controller) {
+            accountSyncStatus.textContent = "Could not check these versions. Your MindSpace is unchanged.";
+        }
+    } finally {
+        accountSyncReview.disabled = false;
+    }
 });
 
 function requestPrivateVaultDialog({ mode, title, message, recoveryKey = "", validator = null }) {
@@ -1999,7 +2279,7 @@ async function verifyMindspaceAccess(mindspace) {
 async function persistMindspaceDocument(mindspaceId, state) {
     const mindspaces = getMindspaces();
     const mindspace = mindspaces.find((item) => item.id === mindspaceId);
-    if (!mindspace) return;
+    if (!mindspace) throw new Error("The MindSpace no longer exists; its unsaved text has been retained.");
 
     const content = sanitizeMindspaceContent(state.editor.innerHTML);
     if (mindspace.private) {
@@ -2022,10 +2302,12 @@ async function persistMindspaceDocument(mindspaceId, state) {
 function enqueueMindspaceDocumentSave(mindspaceId, state) {
     state.saveQueue = state.saveQueue.then(() => {
         state.saveError = null;
+        const savingVersion = state.editVersion;
         const status = document.getElementById("document-save-status");
         if (status) status.textContent = "Saving…";
         return persistMindspaceDocument(mindspaceId, state).then(() => {
-            if (status) status.textContent = "Saved on this device";
+            state.savedVersion = savingVersion;
+            if (status && state.savedVersion === state.editVersion) status.textContent = "Saved on this device";
         });
     }).catch((error) => {
         state.saveError = error;
@@ -2109,11 +2391,13 @@ function resetMindspaceIdleTimer() {
 }
 
 async function lockOpenedMindspace(mindspaceId) {
+    if (routeTransitionInProgress || mindspaceTransitionInProgress) return;
     clearMindspaceIdleTimer();
     const mindspace = getMindspaces().find((item) => item.id === mindspaceId);
     if (!mindspace || !mindspace.private || !unlockedMindspaceKeys.has(mindspaceId)) return;
 
     mindspaceTransitionInProgress = true;
+    pageLayout.inert = true;
     let editorHidden = false;
     try {
         await flushMindspaceDocumentSave(mindspaceId);
@@ -2142,6 +2426,7 @@ async function lockOpenedMindspace(mindspaceId) {
             showMindspaceDocument(latestMindspace, state.editor.innerHTML);
         }
     } finally {
+        pageLayout.inert = false;
         mindspaceTransitionInProgress = false;
         if (unlockedMindspaceKeys.has(mindspaceId)) startMindspaceIdleTimer(mindspaceId);
     }
@@ -2177,7 +2462,9 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
             editor,
             saveTimer: null,
             saveQueue: Promise.resolve(),
-            saveError: null
+            saveError: null,
+            editVersion: 0,
+            savedVersion: 0
         });
     }
 
@@ -2191,7 +2478,11 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
     editor.addEventListener("input", () => {
         editorState.tabIndentations = [];
         handleDocumentEditorInput(editor, editorState);
-        if (mindspace) scheduleMindspaceDocumentSave(mindspace.id, mindspaceDocumentStates.get(mindspace.id));
+        if (mindspace) {
+            const state = mindspaceDocumentStates.get(mindspace.id);
+            state.editVersion += 1;
+            scheduleMindspaceDocumentSave(mindspace.id, state);
+        }
     });
     editor.addEventListener("keydown", (event) => handleDocumentEditorKeydown(editor, event, editorState));
     editor.addEventListener("beforeinput", (event) => {
@@ -2213,7 +2504,7 @@ function showMindspaceDocument(mindspaceOrName, content = "") {
     const titleRow = document.createElement("div");
     titleRow.className = "document-title-row";
     titleRow.append(title);
-    main.replaceChildren(accountSyncStatus, titleRow, saveStatus, editor);
+    main.replaceChildren(accountSyncStatus, accountSyncReview, titleRow, saveStatus, editor);
     updateMindspaceEditPlacement();
     document.title = `${name} - MindSpace`;
 }
@@ -2234,7 +2525,7 @@ function showLockedMindspaceDocument(mindspace) {
     const titleRow = document.createElement("div");
     titleRow.className = "document-title-row";
     titleRow.append(title);
-    main.replaceChildren(accountSyncStatus, titleRow, encryptedText);
+    main.replaceChildren(accountSyncStatus, accountSyncReview, titleRow, encryptedText);
     updateMindspaceEditPlacement();
     document.title = `${mindspace.name} - MindSpace`;
 }
@@ -2249,84 +2540,131 @@ function animateMainViewEntrance() {
 }
 
 async function transitionMainView(renderView) {
-    if (routeTransitionInProgress) return;
-
-    routeTransitionInProgress = true;
-    try {
-        await getMotionAnimation(main, [
-            { opacity: 1, transform: "translateY(0)" },
-            { opacity: 0, transform: "translateY(-6px)" }
-        ], motionMicroDuration);
-        renderView();
-        await animateMainViewEntrance();
-    } finally {
-        routeTransitionInProgress = false;
-    }
+    await getMotionAnimation(main, [
+        { opacity: 1, transform: "translateY(0)" },
+        { opacity: 0, transform: "translateY(-6px)" }
+    ], motionMicroDuration);
+    renderView();
+    await animateMainViewEntrance();
 }
 
 function showMindspaceHome() {
     mindspaceId = null;
     document.body.classList.remove("document-open");
     main.classList.remove("document-view");
-    main.replaceChildren(accountSyncStatus, addControl);
+    main.replaceChildren(accountSyncStatus, accountSyncReview, addControl);
     renderMindspaces();
     document.title = "MindSpace";
 }
 
 async function navigateToHome({ updateHistory = true } = {}) {
-    if (mindspaceId === null || routeTransitionInProgress) return;
+    if (mindspaceId === null || routeTransitionInProgress || mindspaceTransitionInProgress) return;
 
-    const leavingMindspaceId = mindspaceId;
-    if (leavingMindspaceId !== null) await flushMindspaceDocumentSave(leavingMindspaceId);
-    clearMindspaceIdleTimer();
-    mindspaceDocumentStates.delete(leavingMindspaceId);
-    unlockedMindspaceKeys.delete(leavingMindspaceId);
-    setMindspaceEditMode(null);
-    await transitionMainView(() => {
-        showMindspaceHome();
-        if (updateHistory) {
-            const homeUrl = new URL(window.location.href);
-            homeUrl.searchParams.delete("mindspaceId");
-            homeUrl.searchParams.delete("mindspace");
-            window.history.pushState({}, "", homeUrl);
-        }
-    });
+    routeTransitionInProgress = true;
+    pageLayout.inert = true;
+    try {
+        const leavingMindspaceId = mindspaceId;
+        const generation = accountSessionGeneration;
+        await flushMindspaceDocumentSave(leavingMindspaceId);
+        if (generation !== accountSessionGeneration || sessionTransitionPending) return;
+        await transitionMainView(() => {
+            if (generation !== accountSessionGeneration || sessionTransitionPending) return;
+            showMindspaceHome();
+            mindspaceDocumentStates.delete(leavingMindspaceId);
+            unlockedMindspaceKeys.delete(leavingMindspaceId);
+            releaseEditorAccess(openedMindspaceAccess);
+            openedMindspaceAccess = null;
+            clearMindspaceIdleTimer();
+            setMindspaceEditMode(null);
+            if (updateHistory) {
+                const homeUrl = new URL(window.location.href);
+                homeUrl.searchParams.delete("mindspaceId");
+                homeUrl.searchParams.delete("mindspace");
+                window.history.pushState({}, "", homeUrl);
+            }
+        });
+    } catch (error) {
+        reportNavigationError(error);
+    } finally {
+        if (!updateHistory && mindspaceId !== null && !sessionTransitionPending) restoreCurrentRoute();
+        pageLayout.inert = false;
+        routeTransitionInProgress = false;
+        scheduleMindspaceIdleLock();
+    }
 }
 
 async function navigateToMindspace(id, { updateHistory = true } = {}) {
-    if (routeTransitionInProgress || (id === mindspaceId && document.body.classList.contains("document-open"))) return;
+    if (routeTransitionInProgress || mindspaceTransitionInProgress ||
+        (id === mindspaceId && document.body.classList.contains("document-open"))) return;
 
-    const mindspace = getMindspaces().find((item) => item.id === id);
-    if (!mindspace) return;
-    if (mindspaceId !== null) await flushMindspaceDocumentSave(mindspaceId);
+    routeTransitionInProgress = true;
+    pageLayout.inert = true;
+    let access = null;
+    try {
+        const generation = accountSessionGeneration;
+        const previousMindspaceId = mindspaceId;
+        if (previousMindspaceId !== null) await flushMindspaceDocumentSave(previousMindspaceId);
+        access = await acquireMindspaceEditorAccess(mindspaceRepository, id, {
+            preserveId: mindspaceDocumentStates.has(previousMindspaceId) ? previousMindspaceId : null,
+            useLocks: Boolean(navigator.locks)
+        });
+        if (generation !== accountSessionGeneration || sessionTransitionPending) return;
+        getMindspaces();
+        const mindspace = access.mindspace;
+        if (!mindspace) throw new Error("This MindSpace is no longer available.");
 
-    const previousMindspaceId = mindspaceId;
-    let content = mindspace.content || "";
-    if (mindspace.private) {
-        const unlocked = await promptToUnlockMindspace(mindspace);
-        if (!unlocked) return;
-        unlockedMindspaceKeys.set(mindspace.id, unlocked.key);
-        content = unlocked.content;
-    }
-
-    clearMindspaceIdleTimer();
-    if (previousMindspaceId !== null && previousMindspaceId !== mindspace.id) {
-        mindspaceDocumentStates.delete(previousMindspaceId);
-        unlockedMindspaceKeys.delete(previousMindspaceId);
-    }
-    mindspaceId = mindspace.id;
-    rememberOpenedMindspace(mindspace.id);
-    await transitionMainView(() => {
-        showMindspaceDocument(mindspace, content);
-        mindspaceEditWrapper.hidden = false;
-        if (updateHistory) {
-            const documentUrl = new URL(window.location.href);
-            documentUrl.searchParams.set("mindspaceId", mindspace.id);
-            documentUrl.searchParams.delete("mindspace");
-            window.history.pushState({}, "", documentUrl);
+        let content = mindspace.content || "";
+        let unlocked = null;
+        if (mindspace.private) {
+            unlocked = await promptToUnlockMindspace(mindspace);
+            if (!unlocked || generation !== accountSessionGeneration || sessionTransitionPending) return;
+            content = unlocked.content;
         }
-    });
-    if (mindspace.private) startMindspaceIdleTimer(mindspace.id);
+        rememberOpenedMindspace(mindspace.id);
+        await transitionMainView(() => {
+            if (generation !== accountSessionGeneration || sessionTransitionPending) return;
+            if (unlocked) unlockedMindspaceKeys.set(mindspace.id, unlocked.key);
+            showMindspaceDocument(mindspace, content);
+            mindspaceId = mindspace.id;
+            if (previousMindspaceId !== null && previousMindspaceId !== mindspace.id) {
+                mindspaceDocumentStates.delete(previousMindspaceId);
+                unlockedMindspaceKeys.delete(previousMindspaceId);
+            }
+            releaseEditorAccess(openedMindspaceAccess);
+            openedMindspaceAccess = access;
+            access = null;
+            clearMindspaceIdleTimer();
+            mindspaceEditWrapper.hidden = false;
+            if (updateHistory) {
+                const documentUrl = new URL(window.location.href);
+                documentUrl.searchParams.set("mindspaceId", mindspace.id);
+                documentUrl.searchParams.delete("mindspace");
+                window.history.pushState({}, "", documentUrl);
+            }
+        });
+        if (access === null && mindspace.private) startMindspaceIdleTimer(mindspace.id);
+    } catch (error) {
+        reportNavigationError(error);
+    } finally {
+        releaseEditorAccess(access);
+        if (!updateHistory && mindspaceId !== id && !sessionTransitionPending) restoreCurrentRoute();
+        pageLayout.inert = false;
+        routeTransitionInProgress = false;
+        scheduleMindspaceIdleLock();
+    }
+}
+
+function reportNavigationError(error) {
+    console.error("Could not open or leave the MindSpace.", error);
+    accountSyncStatus.textContent = error instanceof Error ? error.message : "Could not open or leave this MindSpace.";
+}
+
+function restoreCurrentRoute() {
+    const url = new URL(window.location.href);
+    if (mindspaceId === null) url.searchParams.delete("mindspaceId");
+    else url.searchParams.set("mindspaceId", mindspaceId);
+    url.searchParams.delete("mindspace");
+    window.history.replaceState({}, "", url);
 }
 
 function animateMindspaceTextTransition(mindspace, fromContent, toContent, direction) {
@@ -2345,7 +2683,7 @@ function animateMindspaceTextTransition(mindspace, fromContent, toContent, direc
     const titleRow = document.createElement("div");
     titleRow.className = "document-title-row";
     titleRow.append(title);
-    main.replaceChildren(accountSyncStatus, titleRow, animation);
+    main.replaceChildren(accountSyncStatus, accountSyncReview, titleRow, animation);
     updateMindspaceEditPlacement();
     document.title = `${mindspace.name} - MindSpace`;
 
@@ -2556,8 +2894,35 @@ async function initializeMindspaces() {
     }
 
     if (openedMindspace) {
-        rememberOpenedMindspace(openedMindspace.id);
-        showMindspaceDocument(openedMindspace, openedMindspace.content || "");
+        const generation = accountSessionGeneration;
+        let access = await acquireMindspaceEditorAccess(mindspaceRepository, openedMindspace.id, {
+            useLocks: Boolean(navigator.locks)
+        });
+        try {
+            if (generation !== accountSessionGeneration || sessionTransitionPending) return;
+            getMindspaces();
+            openedMindspace = access.mindspace;
+            if (!openedMindspace || openedMindspace.private) {
+                const homeUrl = new URL(window.location.href);
+                homeUrl.searchParams.delete("mindspaceId");
+                homeUrl.searchParams.delete("mindspace");
+                window.history.replaceState({}, "", homeUrl);
+                mindspaceId = null;
+                if (openedMindspace) {
+                    accountSyncStatus.textContent = "Open this private MindSpace from the list to authenticate with your device.";
+                } else {
+                    accountSyncStatus.textContent = "This MindSpace is no longer available.";
+                }
+                renderMindspaces();
+                return;
+            }
+            rememberOpenedMindspace(openedMindspace.id);
+            showMindspaceDocument(openedMindspace, openedMindspace.content || "");
+            openedMindspaceAccess = access;
+            access = null;
+        } finally {
+            releaseEditorAccess(access);
+        }
     } else {
         showMindspaceDocument(legacyMindspaceName);
     }
@@ -2901,18 +3266,18 @@ main.addEventListener("click", async (event) => {
     const privateToggle = event.target.closest(".mindspace-private-toggle");
     if (privateToggle) {
         event.preventDefault();
-        if (mindspaceTransitionInProgress) return;
+        if (mindspaceTransitionInProgress || routeTransitionInProgress) return;
         const mindspace = getMindspaces().find((item) => item.id === privateToggle.dataset.mindspaceId);
         if (!mindspace || !mindspace.private) return;
 
         if (unlockedMindspaceKeys.has(mindspace.id)) {
             await lockOpenedMindspace(mindspace.id);
         } else {
-            const unlocked = await promptToUnlockMindspace(mindspace);
-            if (!unlocked) return;
-
             mindspaceTransitionInProgress = true;
             try {
+                const generation = accountSessionGeneration;
+                const unlocked = await promptToUnlockMindspace(mindspace);
+                if (!unlocked || generation !== accountSessionGeneration || sessionTransitionPending) return;
                 showLockedMindspaceDocument(mindspace);
                 await animateMindspaceTextTransition(
                     mindspace,
@@ -2920,6 +3285,7 @@ main.addEventListener("click", async (event) => {
                     unlocked.content,
                     "ltr"
                 );
+                if (generation !== accountSessionGeneration || sessionTransitionPending) return;
                 unlockedMindspaceKeys.set(mindspace.id, unlocked.key);
                 showMindspaceDocument(mindspace, unlocked.content);
             } finally {
@@ -3636,8 +4002,19 @@ document.addEventListener("visibilitychange", () => {
     if (!document.hidden) scheduleMindspaceIdleLock();
 });
 
+window.addEventListener("beforeunload", (event) => {
+    if ([...mindspaceDocumentStates.values()].some((state) => state.editVersion !== state.savedVersion)) {
+        event.preventDefault();
+        event.returnValue = "";
+    }
+});
+
 window.addEventListener("popstate", async () => {
     if (!activeAccountUid || pageLayout.hidden) return;
+    if (routeTransitionInProgress || mindspaceTransitionInProgress) {
+        restoreCurrentRoute();
+        return;
+    }
     const url = new URL(window.location.href);
     const nextMindspaceId = url.searchParams.get("mindspaceId");
     if (nextMindspaceId) await navigateToMindspace(nextMindspaceId, { updateHistory: false });
@@ -3648,12 +4025,19 @@ window.addEventListener("storage", (event) => {
     if (!accountStorage || event.storageArea !== localStorage ||
         event.key !== accountStorage.storageKey("mindspaces")) return;
     accountSyncStatus.textContent = "MindSpaces changed in another tab. Preserve any unsaved text, then reload before making changes.";
+    requestWebsiteSync();
 });
+
+window.addEventListener("online", requestWebsiteSync);
 
 async function handleAccountSessionChange(uid) {
     if (sessionTransitionPending) return;
     if (activeAccountUid && uid !== activeAccountUid) {
         accountSessionGeneration += 1;
+        websiteSync?.stop();
+        websiteSync = null;
+        websiteSyncConflicts = [];
+        accountSyncReview.hidden = true;
         sessionTransitionPending = true;
         pageLayout.hidden = true;
         mindspaceActionsBackdrop.hidden = true;
@@ -3686,19 +4070,28 @@ async function handleAccountSessionChange(uid) {
     const generation = ++accountSessionGeneration;
     activeAccountUid = uid;
     accountStorage = createAccountLocalStorage(localStorage, uid);
-    mindspaceRepository = createLocalMindspaceRepository(accountStorage, { locks: navigator.locks || null });
+    mindspaceRepository = createLocalMindspaceRepository(accountStorage, {
+        locks: navigator.locks || null,
+        preserveSnapshotId: () => mindspaceDocumentStates.has(mindspaceId) ? mindspaceId : null
+    });
     privateVaultRepository = createPrivateVaultRepository(accountStorage);
+    let initialized = false;
     try {
         await initializeMindspaces();
+        initialized = true;
     } catch (error) {
         console.error("Could not initialize MindSpaces.", error);
         const message = document.createElement("p");
         message.textContent = error instanceof Error
             ? error.message
             : "MindSpaces could not be loaded. Check the saved data or browser support, then try again.";
-        main.replaceChildren(accountSyncStatus, message);
+        main.replaceChildren(accountSyncStatus, accountSyncReview, message);
     }
     if (generation !== accountSessionGeneration || sessionTransitionPending) return;
+    if (initialized) {
+        websiteSync = prepareWebsiteSync(uid, generation);
+        requestWebsiteSync();
+    }
     accountGate.hidden = true;
     pageLayout.hidden = false;
     updateNavigationLayout();
@@ -3709,6 +4102,10 @@ async function handleAccountSessionChange(uid) {
 function handleAccountSessionError(error) {
     console.error("Could not verify the account session.", error);
     accountSessionGeneration += 1;
+    websiteSync?.stop();
+    websiteSync = null;
+    websiteSyncConflicts = [];
+    accountSyncReview.hidden = true;
     pageLayout.hidden = true;
     mindspaceActionsBackdrop.hidden = true;
     accountGate.hidden = false;

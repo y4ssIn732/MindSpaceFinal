@@ -128,6 +128,16 @@ main{
     border-left-width: 3px;
 }
 
+#account-sync-review{
+    padding: 8px 12px;
+    border: 2px solid currentColor;
+    border-radius: var(--mindspace-control-radius);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+
 .mindspace-section{
     flex: 0 0 100%;
     min-width: 0;

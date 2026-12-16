@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { after, before, beforeEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
     assertFails,
     assertSucceeds,
@@ -26,6 +27,7 @@ import {
 } from "./mindspace-firestore-repository.js";
 import { createLocalMindspaceRepository } from "./mindspace-repository.js";
 import { createMindspaceSync } from "./mindspace-sync.js";
+import { createWebsiteSync } from "./website-sync.js";
 
 const projectId = "demo-mindspace";
 const rules = await readFile(new URL("./firestore.rules", import.meta.url), "utf8");
@@ -499,4 +501,84 @@ test("reconciles isolated local devices through Firestore and preserves offline 
     assert.deepEqual(first.local.getSnapshot(), [merged]);
     assert.deepEqual(await second.sync.synchronize(), { conflicts: [], retryIds: [] });
     assert.deepEqual(second.local.getSnapshot(), [merged]);
+});
+
+test("website sync controller connects isolated local data to versioned Firestore", async () => {
+    const database = authenticatedDatabase("alice");
+    const values = new Map();
+    const storage = {
+        getItem: (key) => values.get(key) ?? null,
+        setItem: (key, value) => values.set(key, value)
+    };
+    const locks = { request: async (_name, _options, callback) => callback({}) };
+    const local = createLocalMindspaceRepository(storage, { locks });
+    await local.initialize();
+    const account = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const original = { id: "website-controller", ...publicMindspace("Local") };
+    await local.create(original);
+    const results = [];
+    const controller = createWebsiteSync({
+        enabled: true,
+        localRepository: local,
+        createAccountRepository: async () => account,
+        isSessionCurrent: () => true,
+        shouldDeferPull: () => false,
+        onResult: (result) => results.push(result),
+        onError: (error) => { throw error; }
+    });
+
+    await controller.request();
+    assert.deepEqual((await account.get(original.id)).mindspace, original);
+    const changed = { ...original, name: "Cloud" };
+    const revision = (await account.get(original.id)).revision;
+    await account.compareAndSet(original.id, revision, changed);
+    await controller.request();
+    assert.deepEqual(local.getSnapshot(), [changed]);
+    assert.ok(results.length >= 2);
+    results.forEach((result) => assert.deepEqual(result, { conflicts: [], retryIds: [] }));
+    controller.stop();
+});
+
+test("versioned account repository reports server changes and unregisters its watcher", async () => {
+    const database = authenticatedDatabase("alice");
+    const repository = createFirebaseVersionedMindspaceRepository({ firestore: database, uid: "alice" });
+    const first = { id: "watched", ...publicMindspace("First") };
+    const initialRevision = (await repository.compareAndSet(first.id, null, first)).account.revision;
+    let changes = 0;
+    let resolveInitial;
+    let resolveUpdated;
+    const listenerErrors = [];
+    const initial = new Promise((resolve) => { resolveInitial = resolve; });
+    const updated = new Promise((resolve) => { resolveUpdated = resolve; });
+    async function waitForSnapshot(event, message) {
+        const controller = new AbortController();
+        try {
+            await Promise.race([
+                event,
+                delay(5000, undefined, { signal: controller.signal })
+                    .then(() => { throw new Error(message); })
+            ]);
+        } finally {
+            controller.abort();
+        }
+    }
+    const unsubscribe = repository.watchChanges(() => {
+        changes += 1;
+        if (changes === 1) resolveInitial();
+        if (changes === 2) resolveUpdated();
+    }, (error) => {
+        listenerErrors.push(error);
+        resolveInitial();
+        resolveUpdated();
+    });
+    try {
+        await waitForSnapshot(initial, "Initial Firestore snapshot timed out.");
+        const second = { ...first, name: "Updated" };
+        await repository.compareAndSet(first.id, initialRevision, second);
+        await waitForSnapshot(updated, "Firestore change snapshot timed out.");
+        assert.equal(changes, 2);
+        assert.deepEqual(listenerErrors, []);
+    } finally {
+        unsubscribe();
+    }
 });

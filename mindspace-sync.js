@@ -108,6 +108,7 @@ export function createMindspaceSync({
 }) {
     if (!localRepository || typeof localRepository.withExclusiveAccess !== "function" ||
         typeof localRepository.withExclusiveSync !== "function" ||
+        typeof localRepository.tryExclusiveEditorAccess !== "function" ||
         !accountRepository || typeof accountRepository.list !== "function" ||
         typeof accountRepository.compareAndSet !== "function" ||
         typeof assertActive !== "function" || typeof shouldDeferPull !== "function") {
@@ -146,18 +147,22 @@ export function createMindspaceSync({
             for (let attempt = 0; attempt < 3 && !finished; attempt += 1) {
                 const account = accounts.get(id) || null;
                 const plan = await localRepository.withExclusiveAccess(
-                    ({ readSyncState, replaceSyncStateIfUnchanged }) => {
+                    async ({ readSyncState, replaceSyncStateIfUnchanged }) => {
                         assertActive();
                         const state = readSyncState();
                         const decision = decide(state, id, account);
-                        if (decision.action === "pull" && shouldDeferPull(id)) {
-                            return { action: "deferred" };
-                        }
-                        if (decision.action === "pull" || decision.action === "adopt") {
-                            const next = decision.action === "pull"
-                                ? setLocal(state, id, account.mindspace)
-                                : state;
-                            replaceSyncStateIfUnchanged(state, clearPending(setBase(next, account), id));
+                        if (decision.action === "pull") {
+                            if (shouldDeferPull(id)) return { action: "deferred" };
+                            const guarded = await localRepository.tryExclusiveEditorAccess(id, () => {
+                                assertActive();
+                                if (shouldDeferPull(id)) return false;
+                                const next = setLocal(state, id, account.mindspace);
+                                replaceSyncStateIfUnchanged(state, clearPending(setBase(next, account), id));
+                                return true;
+                            });
+                            if (!guarded.acquired || !guarded.value) return { action: "deferred" };
+                        } else if (decision.action === "adopt") {
+                            replaceSyncStateIfUnchanged(state, clearPending(setBase(state, account), id));
                         } else if (decision.action === "clear-pending") {
                             replaceSyncStateIfUnchanged(state, clearPending(state, id));
                         } else if (decision.action === "conflict" &&
@@ -337,6 +342,18 @@ export function createMindspaceSync({
         synchronize: () => localRepository.withExclusiveSync(synchronize),
         inspectConflict: (conflict) => localRepository.withExclusiveSync(() => inspectConflict(conflict)),
         resolveConflict: (conflict, resolution, versions = null) =>
-            localRepository.withExclusiveSync(() => resolveConflict(conflict, resolution, versions))
+            localRepository.withExclusiveSync(async () => {
+                assertActive();
+                if (!conflict || typeof conflict.id !== "string" || !conflict.id || conflict.id.includes("/")) {
+                    throw new TypeError("A saved MindSpace conflict is required.");
+                }
+                if (shouldDeferPull(conflict.id)) return { status: "editor-open" };
+                const guarded = await localRepository.tryExclusiveEditorAccess(conflict.id, () => {
+                    assertActive();
+                    if (shouldDeferPull(conflict.id)) return { status: "editor-open" };
+                    return resolveConflict(conflict, resolution, versions);
+                });
+                return guarded.acquired ? guarded.value : { status: "editor-open" };
+            })
     };
 }

@@ -175,6 +175,7 @@
             <p id="account-sync-status" class="account-sync-status" role="status" aria-live="polite" aria-atomic="true">
                 Not synced. Your MindSpaces remain on this device until cloud sync is connected.
             </p>
+            <button id="account-sync-review" type="button" hidden>Review versions</button>
             <div class="add-control">
                 <button id="add-button" type="button" aria-label="Namen eingeben">+</button>
                 <input id="name-input" type="text" aria-label="Name" placeholder="New MindSpace" enterkeyhint="done" hidden>
@@ -234,6 +235,13 @@
                     <div id="conflict-previous-account-content" class="conflict-content"></div>
                     <button id="conflict-use-previous-account" type="button" aria-controls="conflict-result" aria-pressed="false">Use as starting version</button>
                 </section>
+                <section id="conflict-draft" class="conflict-version" aria-labelledby="conflict-draft-title" hidden>
+                    <h3 id="conflict-draft-title">Your draft</h3>
+                    <p id="conflict-draft-name"></p>
+                    <p id="conflict-draft-favorite" class="conflict-favorite"></p>
+                    <div id="conflict-draft-content" class="conflict-content"></div>
+                    <button id="conflict-use-draft" type="button" aria-controls="conflict-result" aria-pressed="false">Use as starting version</button>
+                </section>
             </div>
             <section id="conflict-result" aria-labelledby="conflict-result-title" hidden>
                 <h3 id="conflict-result-title">Result</h3>
@@ -244,8 +252,8 @@
                 <p id="conflict-result-favorite" class="conflict-favorite"></p>
                 <span id="conflict-result-content-label">Text</span>
                 <div id="conflict-result-content" class="conflict-content" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="conflict-result-content-label"></div>
-                <p id="conflict-error" role="alert" hidden></p>
             </section>
+            <p id="conflict-error" role="alert" hidden></p>
             <div class="delete-confirmation-actions">
                 <button id="conflict-confirm" type="submit" value="confirm" disabled>Confirm</button>
                 <button type="submit" value="cancel" formnovalidate>Cancel</button>

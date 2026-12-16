@@ -82,9 +82,25 @@ export class SyncedMindspacePrivacyError extends Error {
     }
 }
 
-export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
+export function createLocalMindspaceRepository(storage, { locks = null, preserveSnapshotId = () => null } = {}) {
     let mindspaces = [];
     let initialized = false;
+    const editorLockPrefix = typeof storage.storageKey === "function"
+        ? storage.storageKey("editor:")
+        : "mindspace-editor:";
+
+    function editorLockName(id) {
+        if (typeof id !== "string" || !id || id.includes("/")) {
+            throw new TypeError("A valid MindSpace ID is required.");
+        }
+        return editorLockPrefix + id;
+    }
+
+    function requireLocks() {
+        if (!locks) {
+            throw new Error("MindSpace synchronization requires a browser with Web Locks support.");
+        }
+    }
 
     function ensureInitialized() {
         if (!initialized) {
@@ -120,7 +136,7 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
         };
     }
 
-    function writeStoredState(state) {
+    function writeStoredState(state, { preserveId = null } = {}) {
         validateMindspaceCollection(state.mindspaces);
         const current = readStoredState();
         const protectedIds = new Set([
@@ -154,7 +170,15 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
                 ...(state.syncConflicts?.length ? { syncConflicts: state.syncConflicts } : {})
             }));
         }
-        mindspaces = cloneMindspaces(state.mindspaces);
+        const previous = mindspaces.find((item) => item.id === preserveId) || null;
+        const next = cloneMindspaces(state.mindspaces);
+        if (preserveId !== null) {
+            const index = next.findIndex((item) => item.id === preserveId);
+            if (previous && index !== -1) next[index] = cloneMindspaces([previous])[0];
+            else if (previous) next.push(cloneMindspaces([previous])[0]);
+            else if (index !== -1) next.splice(index, 1);
+        }
+        mindspaces = next;
     }
 
     function replaceIfUnchanged(expectedMindspaces, nextMindspaces) {
@@ -176,7 +200,7 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
         if (!nextState || !Array.isArray(nextState.syncBase)) {
             throw new TypeError("A sync state must include a public MindSpace base.");
         }
-        writeStoredState(nextState);
+        writeStoredState(nextState, { preserveId: preserveSnapshotId() });
         return cloneMindspaces(nextState);
     }
 
@@ -207,6 +231,19 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
         getSnapshot() {
             ensureInitialized();
             return cloneMindspaces(mindspaces);
+        },
+        async refreshSnapshot({ preserveId = null } = {}) {
+            ensureInitialized();
+            const previous = mindspaces.find((item) => item.id === preserveId) || null;
+            return withWriteLock(() => {
+                const current = readStoredState().mindspaces;
+                const preserved = current.find((item) => item.id === preserveId) || null;
+                if (preserveId !== null && JSON.stringify(previous) !== JSON.stringify(preserved)) {
+                    throw new LocalMindspacesChangedError();
+                }
+                mindspaces = cloneMindspaces(current);
+                return cloneMindspaces(mindspaces);
+            });
         },
         async list() {
             ensureInitialized();
@@ -264,10 +301,21 @@ export function createLocalMindspaceRepository(storage, { locks = null } = {}) {
         },
         async withExclusiveSync(callback) {
             ensureInitialized();
-            if (!locks) {
-                throw new Error("MindSpace synchronization requires a browser with Web Locks support.");
-            }
+            requireLocks();
             return locks.request("mindspace-sync", { mode: "exclusive" }, callback);
+        },
+        async withEditorAccess(id, callback) {
+            ensureInitialized();
+            requireLocks();
+            return locks.request(editorLockName(id), { mode: "shared" }, callback);
+        },
+        async tryExclusiveEditorAccess(id, callback) {
+            ensureInitialized();
+            requireLocks();
+            return locks.request(editorLockName(id), { mode: "exclusive", ifAvailable: true }, (lock) => {
+                if (lock === null) return { acquired: false };
+                return Promise.resolve(callback()).then((value) => ({ acquired: true, value }));
+            });
         },
         replaceAll
     };

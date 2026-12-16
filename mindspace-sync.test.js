@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { createLocalMindspaceRepository, SyncedMindspacePrivacyError } from "./mindspace-repository.js";
+import { acquireMindspaceEditorAccess } from "./mindspace-editor-access.js";
 import { createMindspaceSync } from "./mindspace-sync.js";
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -280,10 +282,10 @@ test("serializes concurrent sync runs without blocking local edits", async () =>
     assert.equal((await account.list())[0].mindspace.name, "Edited");
 });
 
-async function createEditConflict() {
+async function createEditConflict(locks = createLocks()) {
     const account = createAccount();
     const first = await createDevice(account);
-    const second = await createDevice(account);
+    const second = await createDevice(account, locks);
     await first.local.create(space("one"));
     await first.sync.synchronize();
     await second.sync.synchronize();
@@ -293,6 +295,82 @@ async function createEditConflict() {
     const { conflicts } = await second.sync.synchronize();
     return { account, first, second, conflict: conflicts[0] };
 }
+
+test("conflict resolution waits until every editor has closed", async () => {
+    const originalLocks = createLocks();
+    const held = new Set();
+    const locks = {
+        request(name, options, callback) {
+            if (!name.startsWith("mindspace-editor:")) return originalLocks.request(name, options, callback);
+            if (options.ifAvailable && held.has(name)) return Promise.resolve(callback(null));
+            if (held.has(name)) throw new Error("Unexpected lock contention in test.");
+            held.add(name);
+            return Promise.resolve().then(() => callback({ name })).finally(() => held.delete(name));
+        }
+    };
+    const { account, second, conflict } = await createEditConflict(locks);
+    const editor = await acquireMindspaceEditorAccess(second.local, "one");
+    const before = await account.get("one");
+    assert.deepEqual(await second.sync.resolveConflict(conflict, conflict.local), { status: "editor-open" });
+    assert.deepEqual(await account.get("one"), before);
+    assert.equal((await readState(second.local)).syncConflicts.length, 1);
+    await editor.release();
+    assert.equal((await second.sync.resolveConflict(conflict, conflict.local)).status, "resolved");
+});
+
+test("conflict resolution defers while the current tab still displays the editor", async () => {
+    const { account, second, conflict } = await createEditConflict();
+    const sync = createMindspaceSync({
+        localRepository: second.local,
+        accountRepository: account,
+        shouldDeferPull: (id) => id === "one"
+    });
+    const before = await account.get("one");
+    assert.deepEqual(await sync.resolveConflict(conflict, conflict.local), { status: "editor-open" });
+    assert.deepEqual(await account.get("one"), before);
+    assert.equal((await readState(second.local)).syncConflicts.length, 1);
+});
+
+test("an editor cannot open between the conflict check and its confirmed local save", async () => {
+    const originalLocks = createLocks();
+    let exclusive = false;
+    let waitingEditor = null;
+    const locks = {
+        request(name, options, callback) {
+            if (!name.startsWith("mindspace-editor:")) return originalLocks.request(name, options, callback);
+            if (options.mode === "shared" && exclusive) {
+                return new Promise((resolve, reject) => {
+                    waitingEditor = () => Promise.resolve().then(() => callback({ name })).then(resolve, reject);
+                });
+            }
+            if (options.ifAvailable && exclusive) return Promise.resolve(callback(null));
+            exclusive = options.mode === "exclusive";
+            return Promise.resolve().then(() => callback({ name })).finally(() => {
+                exclusive = false;
+                if (waitingEditor) waitingEditor();
+            });
+        }
+    };
+    const { account, second, conflict } = await createEditConflict(locks);
+    let releaseWrite;
+    let notifyWrite;
+    const writeStarted = new Promise((resolve) => { notifyWrite = resolve; });
+    const gate = new Promise((resolve) => { releaseWrite = resolve; });
+    account.afterWrite = async () => {
+        notifyWrite();
+        await gate;
+    };
+    const resolving = second.sync.resolveConflict(conflict, conflict.local);
+    await writeStarted;
+    let editorOpened = false;
+    const editor = second.local.withEditorAccess("one", () => { editorOpened = true; });
+    await setImmediate();
+    assert.equal(editorOpened, false);
+    releaseWrite();
+    assert.equal((await resolving).status, "resolved");
+    await editor;
+    assert.equal(editorOpened, true);
+});
 
 test("conflict resolution saves a merged version and clears the conflict", async () => {
     const { account, second, conflict } = await createEditConflict();
@@ -416,6 +494,41 @@ test("defers remote updates to an open editor without blocking local uploads", a
     const result = await sync.synchronize();
     assert.equal(result.conflicts[0].local.name, "Unsaved editor text");
     assert.equal(result.conflicts[0].account.mindspace.name, "Remote");
+});
+
+test("defers a pull while another tab holds the editor lock and resumes after it closes", async () => {
+    const account = createAccount();
+    const originalLocks = createLocks();
+    const held = new Set();
+    const locks = {
+        request(name, options, callback) {
+            if (!name.startsWith("mindspace-editor:")) {
+                return originalLocks.request(name, options, callback);
+            }
+            if (options.ifAvailable && held.has(name)) return Promise.resolve(callback(null));
+            if (held.has(name)) throw new Error("Unexpected lock contention in test.");
+            held.add(name);
+            return Promise.resolve().then(() => callback({ name })).finally(() => held.delete(name));
+        }
+    };
+    const storage = createStorage();
+    const remote = await createDevice(account);
+    const firstTab = await createDevice(account, locks, storage);
+    await remote.local.create(space("one"));
+    await remote.sync.synchronize();
+    await firstTab.sync.synchronize();
+    const secondTab = await createDevice(account, locks, storage);
+
+    const editor = await acquireMindspaceEditorAccess(secondTab.local, "one");
+    assert.equal(editor.mindspace.name, "Original");
+    await remote.local.update("one", space("one", "Remote update"));
+    await remote.sync.synchronize();
+    assert.deepEqual(await firstTab.sync.synchronize(), { conflicts: [], retryIds: [], deferredIds: ["one"] });
+    assert.equal((await readState(firstTab.local)).mindspaces[0].name, "Original");
+    editor.release();
+    await setImmediate();
+    assert.deepEqual(await firstTab.sync.synchronize(), { conflicts: [], retryIds: [] });
+    assert.equal((await readState(firstTab.local)).mindspaces[0].name, "Remote update");
 });
 
 test("stops local sync writes when the account session changes during a cloud request", async () => {

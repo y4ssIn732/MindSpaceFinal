@@ -5,6 +5,7 @@ import {
     getDocFromServer,
     getDocs,
     getDocsFromServer,
+    onSnapshot,
     query,
     runTransaction,
     where,
@@ -90,6 +91,24 @@ export function createFirebaseVersionedMindspaceRepository({ firestore, uid }) {
     const records = collection(firestore, "users", uid, "mindspaceSync");
 
     return {
+        watchChanges(onChange, onError) {
+            if (typeof onChange !== "function" || typeof onError !== "function") {
+                throw new TypeError("Account change and error callbacks are required.");
+            }
+            return onSnapshot(
+                query(records, where("private", "==", false)),
+                (snapshot) => {
+                    if (snapshot.metadata.fromCache || snapshot.docChanges().length === 0) return;
+                    try {
+                        snapshot.docChanges().forEach((change) => fromVersionedDocument(change.doc));
+                        onChange();
+                    } catch (error) {
+                        onError(error);
+                    }
+                },
+                onError
+            );
+        },
         async list() {
             const snapshot = await getDocsFromServer(query(records, where("private", "==", false)));
             return snapshot.docs.map(fromVersionedDocument);

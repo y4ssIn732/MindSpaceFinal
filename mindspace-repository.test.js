@@ -115,6 +115,46 @@ test("exclusive access fails without Web Locks", async () => {
     await repository.initialize();
     await assert.rejects(repository.withExclusiveAccess(() => {}), /Web Locks/);
     await assert.rejects(repository.withExclusiveSync(() => {}), /Web Locks/);
+    await assert.rejects(repository.withEditorAccess("one", () => {}), /Web Locks/);
+    await assert.rejects(repository.tryExclusiveEditorAccess("one", () => {}), /Web Locks/);
+});
+
+test("refreshes other records without replacing the snapshot of an outdated open editor", async () => {
+    const storage = createMemoryStorage();
+    const first = createLocalMindspaceRepository(storage);
+    await first.initialize();
+    await first.replaceAll([createMindspace("one"), createMindspace("two")]);
+    const second = createLocalMindspaceRepository(storage);
+    await second.initialize();
+    await second.update("two", createMindspace("two", "Newer"));
+    await first.refreshSnapshot({ preserveId: "one" });
+    assert.equal((await first.get("two")).name, "Newer");
+
+    await second.update("one", createMindspace("one", "Other tab"));
+    await assert.rejects(first.refreshSnapshot({ preserveId: "one" }), LocalMindspacesChangedError);
+    assert.equal((await first.get("one")).name, "Test");
+});
+
+test("sync-state writes preserve an open editor's stale baseline so its next save is rejected", async () => {
+    const storage = createMemoryStorage();
+    const locks = { request: async (_name, _options, callback) => callback() };
+    const first = createLocalMindspaceRepository(storage, { locks, preserveSnapshotId: () => "one" });
+    await first.initialize();
+    await first.replaceAll([createMindspace("one"), createMindspace("two")]);
+    const second = createLocalMindspaceRepository(storage, { locks });
+    await second.initialize();
+    await second.update("one", createMindspace("one", "Other tab"));
+
+    await first.withExclusiveAccess(({ readSyncState, replaceSyncStateIfUnchanged }) => {
+        const state = readSyncState();
+        const updated = state.mindspaces.map((item) =>
+            item.id === "two" ? createMindspace("two", "Cloud") : item);
+        replaceSyncStateIfUnchanged(state, { ...state, mindspaces: updated, syncBase: [] });
+    });
+    assert.equal((await first.get("one")).name, "Test");
+    assert.equal((await first.get("two")).name, "Cloud");
+    await assert.rejects(first.update("one", createMindspace("one", "Unsaved editor")), LocalMindspacesChangedError);
+    assert.equal(JSON.parse(storage.getItem("mindspaces")).mindspaces[0].name, "Other tab");
 });
 
 test("persists local MindSpaces and their public sync base together across restart", async () => {
